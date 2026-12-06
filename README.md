@@ -63,9 +63,9 @@ node scripts/setup-secrets.mjs
 | `VITE_FIREBASE_*` | GitHub Secrets + `web/.env` | Firebase Hosting PWA & Firestore | Yes (for cloud sync) |
 | `FIREBASE_SERVICE_ACCOUNT` | GitHub Secrets only | Auto-deploy from `.github/workflows/ci-deploy.yml` | Optional (CI deploy) |
 | `GEMINI_API_KEY` | GitHub Secrets + `functions/.env` *(server-only!)* | Freeform AI voice moods | Optional |
-| `WIFI_SSID` / `WIFI_PASSWORD` | **Local-only** `firmware/include/secrets.h` *(gitignored)* | USB flashing onto your ESP32-S3 | Yes (hardware) |
+| `WIFI_SSID` / `WIFI_PASSWORD` | **ESP32 NVS Flash** via `Lightbox-Setup` captive portal *(optional fallback in `secrets.h`)* | Connects Lightbox to any 2.4 GHz Wi-Fi | Optional in code (set via phone!) |
 
-> **Why Wi-Fi stays local:** Keeping `WIFI_SSID` and `WIFI_PASSWORD` strictly inside gitignored `firmware/include/secrets.h` means CI can still compile-check the firmware publicly (falling back to `secrets.example.h`) without ever exposing your home network in cloud logs or build artifacts.
+> **Plug-and-Play Wi-Fi (Move Houses Without Re-Flashing):** Leave Wi-Fi blank in `secrets.h`. On first boot—or whenever your saved router isn't found within 15 seconds—Lightbox shows **`WIFI SETUP`** on the LED display and broadcasts a **`Lightbox-Setup`** Wi-Fi network (`192.168.4.1`). Join from any phone, pick the new 2.4 GHz Wi-Fi (and optionally update your Firebase Sync URL / Device API Key), and tap Save—saved permanently in ESP32 NVS flash. Hold the board's `BOOT` button (`GPIO 0`) for 5 seconds at any time to clear saved Wi-Fi and re-open setup mode.
 
 ### One-Time Spotify Dashboard Setup
 1. Open [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) → **Create app**.

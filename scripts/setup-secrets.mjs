@@ -31,9 +31,9 @@ async function main() {
   const generatedKey = crypto.randomBytes(24).toString('hex');
   const deviceKey = await ask('Device API Key (shared between ESP32 & Firebase)', generatedKey);
 
-  console.log('\n--- 1. Wi-Fi Credentials (stored ONLY in local firmware/include/secrets.h) ---');
-  const wifiSsid = await ask('Home Wi-Fi SSID (2.4 GHz for ESP32-S3)');
-  const wifiPassword = await ask('Home Wi-Fi Password');
+  console.log('\n--- 1. Wi-Fi Credentials (OPTIONAL — leave blank to use plug-and-play Lightbox-Setup portal!) ---');
+  const wifiSsid = await ask('Home Wi-Fi SSID (optional, 2.4 GHz)');
+  const wifiPassword = wifiSsid ? await ask('Home Wi-Fi Password') : '';
 
   console.log('\n--- 2. Spotify Developer App (https://developer.spotify.com/dashboard) ---');
   const spotifyClientId = await ask('SPOTIFY_CLIENT_ID');

@@ -8,6 +8,7 @@
 #include "config_model.h"
 #include "shaders.h"
 #include "audio_dsp.h"
+#include "wifi_portal.h"
 
 #if __has_include("secrets.h")
   #include "secrets.h"
@@ -17,6 +18,8 @@
 
 MatrixPanel_I2S_DMA* dma_display = nullptr;
 AudioDsp audioDsp;
+LightboxWiFiPortal wifiPortal;
+RuntimeDeviceConfig runtimeCfg;
 SemaphoreHandle_t stateMutex;
 
 LightboxState gState;
@@ -24,12 +27,13 @@ AudioState gAudio = {};
 
 void syncFromFirebase() {
   if (WiFi.status() != WL_CONNECTED) return;
+  if (runtimeCfg.syncUrl.length() < 10) return;
 
   HTTPClient http;
   http.setTimeout(3500);
-  http.begin(DEVICE_SYNC_URL);
-  if (strlen(DEVICE_API_KEY) > 0) {
-    http.addHeader("x-device-key", DEVICE_API_KEY);
+  http.begin(runtimeCfg.syncUrl);
+  if (runtimeCfg.apiKey.length() > 0) {
+    http.addHeader("x-device-key", runtimeCfg.apiKey);
   }
 
   int code = http.GET();
@@ -83,10 +87,13 @@ void syncFromFirebase() {
   http.end();
 }
 
-// Core 0 Task: Wi-Fi, Firebase Cloud Sync, and Room Audio FFT DSP
+// Core 0 Task: Wi-Fi, Firebase Cloud Sync, BOOT Reset Check, and Room Audio FFT DSP
 void networkAndAudioTask(void*) {
   unsigned long lastSyncMs = 0;
+  unsigned long lastReconnectMs = 0;
   for (;;) {
+    wifiPortal.checkResetButton();
+
     float sens = 1.15f;
     if (xSemaphoreTake(stateMutex, 5)) {
       sens = gState.audioSensitivity;
@@ -94,9 +101,14 @@ void networkAndAudioTask(void*) {
     }
     audioDsp.sample(gAudio, sens);
 
-    if (millis() - lastSyncMs >= 2500) {
-      lastSyncMs = millis();
-      syncFromFirebase();
+    if (WiFi.status() == WL_CONNECTED) {
+      if (millis() - lastSyncMs >= 2500) {
+        lastSyncMs = millis();
+        syncFromFirebase();
+      }
+    } else if (millis() - lastReconnectMs >= 15000) {
+      lastReconnectMs = millis();
+      WiFi.reconnect();
     }
     vTaskDelay(1);
   }
@@ -125,10 +137,16 @@ void setup() {
 
   audioDsp.begin();
 
-  // Connect Wi-Fi + NTP clock
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  configTzTime(POSIX_TZ, "pool.ntp.org", "time.nist.gov");
+  // Load saved NVS config (sync URL, API key, timezone) & connect via plug-and-play portal
+  wifiPortal.loadConfig(runtimeCfg, DEVICE_SYNC_URL, DEVICE_API_KEY, POSIX_TZ);
+  wifiPortal.begin(runtimeCfg, WIFI_SSID, WIFI_PASSWORD, []() {
+    if (dma_display) {
+      LightboxShaders::renderSetupPortal(dma_display);
+      dma_display->flipDMABuffer();
+    }
+  });
+
+  configTzTime(runtimeCfg.posixTz.c_str(), "pool.ntp.org", "time.nist.gov");
 
   xTaskCreatePinnedToCore(networkAndAudioTask, "NetAudio", 8192, nullptr, 1, nullptr, 0);
 }

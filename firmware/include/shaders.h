@@ -171,4 +171,26 @@ inline void renderMta(MatrixPanel_I2S_DMA* dma, const LightboxState& st) {
   }
 }
 
+inline void renderSetupPortal(MatrixPanel_I2S_DMA* dma) {
+  dma->fillScreenRGB888(6, 10, 20);
+  dma->drawRect(0, 0, 64, 64, dma->color565(56, 189, 248));
+
+  dma->setTextSize(1);
+  dma->setTextColor(dma->color565(251, 191, 36));
+  dma->setCursor(10, 6);
+  dma->print("WIFI");
+  dma->setCursor(10, 16);
+  dma->print("SETUP");
+
+  dma->setTextColor(dma->color565(56, 189, 248));
+  dma->setCursor(4, 30);
+  dma->print("Join AP:");
+
+  dma->setTextColor(dma->color565(255, 255, 255));
+  dma->setCursor(4, 40);
+  dma->print("Lightbox");
+  dma->setCursor(4, 50);
+  dma->print("-Setup");
+}
+
 } // namespace LightboxShaders
