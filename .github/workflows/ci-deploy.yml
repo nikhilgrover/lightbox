@@ -1,0 +1,134 @@
+name: Build & Deploy Lightbox
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-and-verify:
+    name: Build Web PWA & Firebase Functions
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install & Build Web PWA
+        working-directory: web
+        env:
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          VITE_LIGHTBOX_DEVICE_ID: ${{ vars.LIGHTBOX_DEVICE_ID || 'living-room-lightbox' }}
+          VITE_SPOTIFY_CLIENT_ID: ${{ secrets.SPOTIFY_CLIENT_ID }}
+          VITE_SPOTIFY_REDIRECT_URI: ${{ vars.SPOTIFY_REDIRECT_URI }}
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install & Build Cloud Functions
+        working-directory: functions
+        run: |
+          npm ci
+          npm run build
+
+      - name: Upload Web Build Artifact
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          retention-days: 1
+
+  deploy-firebase:
+    name: Deploy to Firebase Hosting, Firestore & Functions
+    needs: build-and-verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Firebase Deploy Credentials
+        id: creds
+        env:
+          HAS_SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT != '' }}
+          HAS_PROJECT: ${{ secrets.VITE_FIREBASE_PROJECT_ID != '' }}
+        run: |
+          if [ "$HAS_SA" = "true" ] && [ "$HAS_PROJECT" = "true" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping deploy: set FIREBASE_SERVICE_ACCOUNT and VITE_FIREBASE_PROJECT_ID secrets to enable auto-deploy."
+          fi
+
+      - name: Checkout
+        if: steps.creds.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        if: steps.creds.outputs.enabled == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Download Web Build Artifact
+        if: steps.creds.outputs.enabled == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+
+      - name: Install & Build Functions with Runtime Env
+        if: steps.creds.outputs.enabled == 'true'
+        working-directory: functions
+        env:
+          SPOTIFY_CLIENT_ID: ${{ secrets.SPOTIFY_CLIENT_ID }}
+          SPOTIFY_CLIENT_SECRET: ${{ secrets.SPOTIFY_CLIENT_SECRET }}
+          LIGHTBOX_DEVICE_KEY: ${{ secrets.LIGHTBOX_DEVICE_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          cat <<EOF > .env
+          SPOTIFY_CLIENT_ID=${SPOTIFY_CLIENT_ID}
+          SPOTIFY_CLIENT_SECRET=${SPOTIFY_CLIENT_SECRET}
+          LIGHTBOX_DEVICE_KEY=${LIGHTBOX_DEVICE_KEY}
+          GEMINI_API_KEY=${GEMINI_API_KEY}
+          EOF
+          npm ci
+          npm run build
+
+      - name: Authenticate & Deploy Firebase
+        if: steps.creds.outputs.enabled == 'true'
+        env:
+          FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          FIREBASE_SA_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          printf '%s' "$FIREBASE_SA_JSON" > /tmp/firebase-sa.json
+          export GOOGLE_APPLICATION_CREDENTIALS=/tmp/firebase-sa.json
+          npx firebase-tools deploy --project "$FIREBASE_PROJECT_ID" --non-interactive
+          rm -f /tmp/firebase-sa.json
+
+  verify-firmware:
+    name: Compile ESP32-S3 Firmware (Dry Run with Example Secrets)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python & PlatformIO
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Build Firmware (Zero Private Secrets Needed)
+        working-directory: firmware
+        run: |
+          pip install -q platformio
+          pio run

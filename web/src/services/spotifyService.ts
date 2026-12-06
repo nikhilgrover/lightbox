@@ -84,11 +84,36 @@ export async function handleSpotifyCallbackIfPresent(): Promise<boolean> {
   const verifier = localStorage.getItem(VERIFIER_STORAGE_KEY);
   if (!clientId || !verifier) return false;
 
+  const redirectUri = getRedirectUri();
+  const deviceId = import.meta.env.VITE_LIGHTBOX_DEVICE_ID || 'living-room-lightbox';
+
+  // Prefer server-side exchange when deployed on Firebase Hosting so the refresh token
+  // is stored securely in Firestore for standalone ESP32-S3 Echo Dot sync.
+  const isProdHosting =
+    window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1';
+
+  if (isProdHosting) {
+    try {
+      const serverRes = await fetch('/api/spotify/exchange', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deviceId, code, redirectUri, codeVerifier: verifier }),
+      });
+      if (serverRes.ok) {
+        localStorage.removeItem(VERIFIER_STORAGE_KEY);
+        window.history.replaceState({}, document.title, window.location.pathname);
+        return true;
+      }
+    } catch {
+      // Fall back to direct browser PKCE exchange for local simulator testing
+    }
+  }
+
   const body = new URLSearchParams({
     client_id: clientId,
     grant_type: 'authorization_code',
     code,
-    redirect_uri: getRedirectUri(),
+    redirect_uri: redirectUri,
     code_verifier: verifier,
   });
 

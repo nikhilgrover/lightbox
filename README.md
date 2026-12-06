@@ -45,12 +45,43 @@ Open **http://localhost:5175**:
 
 ---
 
+## 🔐 Secrets & Forking / Replication Guide
+
+Zero personal credentials are committed to this repository—anyone forking **Lightbox** can configure their own instance cleanly in 2 minutes using the interactive wizard:
+
+```bash
+node scripts/setup-secrets.mjs
+```
+
+### Where Each Secret Lives (and Why)
+
+| Secret | Stored In | Used By | Required? |
+| :--- | :--- | :--- | :--- |
+| `SPOTIFY_CLIENT_ID` | GitHub Secrets + `web/.env` + `functions/.env` | Spotify OAuth (PWA + Functions) | Yes (for Spotify/Echo Dot) |
+| `SPOTIFY_CLIENT_SECRET` | GitHub Secrets + `functions/.env` *(server-only!)* | Cloud Functions token refresh | Yes (for standalone ESP32 Spotify sync) |
+| `LIGHTBOX_DEVICE_KEY` | GitHub Secrets + `functions/.env` + `firmware/include/secrets.h` | Authenticates your ESP32 to `/api/deviceSync` | Recommended |
+| `VITE_FIREBASE_*` | GitHub Secrets + `web/.env` | Firebase Hosting PWA & Firestore | Yes (for cloud sync) |
+| `FIREBASE_SERVICE_ACCOUNT` | GitHub Secrets only | Auto-deploy from `.github/workflows/ci-deploy.yml` | Optional (CI deploy) |
+| `GEMINI_API_KEY` | GitHub Secrets + `functions/.env` *(server-only!)* | Freeform AI voice moods | Optional |
+| `WIFI_SSID` / `WIFI_PASSWORD` | **Local-only** `firmware/include/secrets.h` *(gitignored)* | USB flashing onto your ESP32-S3 | Yes (hardware) |
+
+> **Why Wi-Fi stays local:** Keeping `WIFI_SSID` and `WIFI_PASSWORD` strictly inside gitignored `firmware/include/secrets.h` means CI can still compile-check the firmware publicly (falling back to `secrets.example.h`) without ever exposing your home network in cloud logs or build artifacts.
+
+### One-Time Spotify Dashboard Setup
+1. Open [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) → **Create app**.
+2. Add Redirect URIs:
+   - `http://localhost:5175/` (for local simulator testing)
+   - `https://<your-firebase-project>.web.app/` (for live Firebase PWA)
+3. Copy the **Client ID** and **Client Secret** into `node scripts/setup-secrets.mjs`.
+4. Once deployed, tap **Link Spotify** in the PWA once—your refresh token is saved privately in Firestore (`devices/{id}/secrets/spotify`, locked down by `firestore.rules`) so your ESP32-S3 tracks Echo Dot playback 24/7 even when the PWA is closed.
+
+---
+
 ## ☁️ Deploying to Firebase (Hosting + Firestore + Functions)
 
-1. Create a Firebase project (or run `npx firebase use --add`).
-2. Copy `web/.env.example` → `web/.env` and fill in your Firebase web config (plus optional `VITE_SPOTIFY_CLIENT_ID`).
-3. Add your wife's email to `firestore.rules`.
-4. Build & deploy:
+1. Create a Firebase project and link it (`npx firebase use --add`), or configure `FIREBASE_SERVICE_ACCOUNT` in GitHub Secrets for automatic CI/CD deploys on every push to `main`.
+2. Add your household emails to `firestore.rules`.
+3. Build & deploy manually anytime:
    ```bash
    cd web && npm run build
    cd ../functions && npm install && npm run build

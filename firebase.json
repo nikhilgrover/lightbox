@@ -16,6 +16,10 @@
         "function": "mtaArrivals"
       },
       {
+        "source": "/api/spotify/exchange",
+        "function": "spotifyExchange"
+      },
+      {
         "source": "/api/voice",
         "function": "voiceIntent"
       },

@@ -1,7 +1,7 @@
 import * as admin from 'firebase-admin';
 import { onRequest } from 'firebase-functions/v2/https';
 import { getCompactMtaArrivals } from './mta';
-import { getSpotifyPlayback } from './spotify';
+import { exchangeSpotifyCode, getSpotifyPlayback } from './spotify';
 import { interpretVoiceTranscript } from './voice';
 
 admin.initializeApp();
@@ -76,6 +76,45 @@ export const mtaArrivals = onRequest({ cors: true }, async (req, res) => {
     const dir = (String(req.query.dir || 'N') as 'N' | 'S' | 'BOTH');
     const arrivals = await getCompactMtaArrivals(stops, routes, dir, 6);
     res.json({ arrivals, fetchedAt: Date.now() });
+  } catch (err) {
+    res.status(500).json({ error: String(err) });
+  }
+});
+
+/**
+ * Exchanges a Spotify OAuth PKCE / Auth Code and stores the refresh token securely in
+ * Firestore (`devices/{id}/secrets/spotify`, readable only by Cloud Functions) so the
+ * standalone ESP32-S3 stays synced to Echo Dot playback even when the PWA is closed.
+ */
+export const spotifyExchange = onRequest({ cors: true }, async (req, res) => {
+  try {
+    if (req.method !== 'POST') {
+      res.status(405).json({ error: 'Method not allowed' });
+      return;
+    }
+    const {
+      deviceId = 'living-room-lightbox',
+      code,
+      redirectUri,
+      codeVerifier,
+    } = (req.body || {}) as {
+      deviceId?: string;
+      code?: string;
+      redirectUri?: string;
+      codeVerifier?: string;
+    };
+
+    if (!code || !redirectUri) {
+      res.status(400).json({ error: 'Missing code or redirectUri' });
+      return;
+    }
+
+    const result = await exchangeSpotifyCode(deviceId, code, redirectUri, codeVerifier);
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: String(err) });
   }

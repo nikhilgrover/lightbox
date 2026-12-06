@@ -63,6 +63,67 @@ async function getValidAccessToken(deviceId: string): Promise<string | null> {
   return json.access_token;
 }
 
+export async function exchangeSpotifyCode(
+  deviceId: string,
+  code: string,
+  redirectUri: string,
+  codeVerifier?: string
+): Promise<{ ok: boolean; error?: string }> {
+  const clientId = process.env.SPOTIFY_CLIENT_ID;
+  const clientSecret = process.env.SPOTIFY_CLIENT_SECRET;
+  if (!clientId) {
+    return { ok: false, error: 'SPOTIFY_CLIENT_ID is not configured on Functions.' };
+  }
+
+  const body = new URLSearchParams({
+    grant_type: 'authorization_code',
+    code,
+    redirect_uri: redirectUri,
+    client_id: clientId,
+  });
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/x-www-form-urlencoded',
+  };
+
+  if (codeVerifier) {
+    body.set('code_verifier', codeVerifier);
+  } else if (clientSecret) {
+    headers.Authorization = `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString('base64')}`;
+  }
+
+  const res = await fetch('https://accounts.spotify.com/api/token', {
+    method: 'POST',
+    headers,
+    body,
+  });
+
+  if (!res.ok) {
+    return { ok: false, error: `Spotify token exchange failed (HTTP ${res.status})` };
+  }
+
+  const json = (await res.json()) as {
+    access_token: string;
+    refresh_token?: string;
+    expires_in: number;
+  };
+
+  await admin
+    .firestore()
+    .doc(`devices/${deviceId}/secrets/spotify`)
+    .set(
+      {
+        accessToken: json.access_token,
+        expiresAt: Date.now() + json.expires_in * 1000,
+        ...(json.refresh_token ? { refreshToken: json.refresh_token } : {}),
+        updatedAt: Date.now(),
+      },
+      { merge: true }
+    );
+
+  return { ok: true };
+}
+
 export async function getSpotifyPlayback(
   deviceId: string
 ): Promise<CompactSpotifyState | null> {
