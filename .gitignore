@@ -1,0 +1,12 @@
+node_modules/
+dist/
+lib/
+.firebase/
+.env
+.env.local
+.DS_Store
+firmware/.pio/
+firmware/.vscode/
+firmware/include/secrets.h
+*.tsbuildinfo
+*.log

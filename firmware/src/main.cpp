@@ -1,0 +1,186 @@
+#include <Arduino.h>
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include <ArduinoJson.h>
+#include <ESP32-HUB75-MatrixPanel-I2S-DMA.h>
+
+#include "board_pins.h"
+#include "config_model.h"
+#include "shaders.h"
+#include "audio_dsp.h"
+
+#if __has_include("secrets.h")
+  #include "secrets.h"
+#else
+  #include "secrets.example.h"
+#endif
+
+MatrixPanel_I2S_DMA* dma_display = nullptr;
+AudioDsp audioDsp;
+SemaphoreHandle_t stateMutex;
+
+LightboxState gState;
+AudioState gAudio = {};
+
+void syncFromFirebase() {
+  if (WiFi.status() != WL_CONNECTED) return;
+
+  HTTPClient http;
+  http.setTimeout(3500);
+  http.begin(DEVICE_SYNC_URL);
+  if (strlen(DEVICE_API_KEY) > 0) {
+    http.addHeader("x-device-key", DEVICE_API_KEY);
+  }
+
+  int code = http.GET();
+  if (code == 200) {
+    JsonDocument doc;
+    DeserializationError err = deserializeJson(doc, http.getString());
+    if (!err && xSemaphoreTake(stateMutex, portMAX_DELAY)) {
+      JsonObject cfg = doc["config"];
+      if (!cfg.isNull()) {
+        gState.power = cfg["power"] | gState.power;
+        gState.mode = String((const char*)(cfg["mode"] | "art"));
+        gState.artPattern = String((const char*)(cfg["artPattern"] | "waves"));
+        gState.musicStyle = String((const char*)(cfg["musicStyle"] | "audio_waves"));
+        gState.clockStyle = String((const char*)(cfg["clockStyle"] | "minimal_wave"));
+        gState.clock24h = cfg["clock24h"] | false;
+        gState.brightness = cfg["brightness"] | 68;
+        gState.speed = cfg["speed"] | 1.0f;
+        gState.scale = cfg["scale"] | 1.0f;
+        gState.audioSensitivity = cfg["audioSensitivity"] | 1.15f;
+        gState.useAlbumPalette = cfg["useAlbumPalette"] | true;
+
+        JsonArray pal = cfg["palette"];
+        if (pal.size() == 3) {
+          gState.palette[0] = parseHexRgb(pal[0], gState.palette[0]);
+          gState.palette[1] = parseHexRgb(pal[1], gState.palette[1]);
+          gState.palette[2] = parseHexRgb(pal[2], gState.palette[2]);
+        }
+      }
+
+      JsonObject sp = doc["spotify"];
+      if (!sp.isNull()) {
+        gState.spotifyPlaying = sp["isPlaying"] | false;
+        gState.spotifyTitle = String((const char*)(sp["title"] | ""));
+        gState.spotifyArtist = String((const char*)(sp["artist"] | ""));
+      }
+
+      JsonArray mta = doc["mta"];
+      gState.mtaCount = min<int>(4, mta.size());
+      for (int i = 0; i < gState.mtaCount; i++) {
+        strncpy(gState.mtaRows[i].route, mta[i]["r"] | "?", 3);
+        gState.mtaRows[i].route[3] = '\0';
+        strncpy(gState.mtaRows[i].dest, mta[i]["d"] | "", 11);
+        gState.mtaRows[i].dest[11] = '\0';
+        gState.mtaRows[i].minutes = mta[i]["m"] | 0;
+        gState.mtaRows[i].color = parseHexRgb(mta[i]["c"] | "#FCCC0A");
+        gState.mtaRows[i].textColor = parseHexRgb(mta[i]["tc"] | "#000000");
+      }
+      xSemaphoreGive(stateMutex);
+    }
+  }
+  http.end();
+}
+
+// Core 0 Task: Wi-Fi, Firebase Cloud Sync, and Room Audio FFT DSP
+void networkAndAudioTask(void*) {
+  unsigned long lastSyncMs = 0;
+  for (;;) {
+    float sens = 1.15f;
+    if (xSemaphoreTake(stateMutex, 5)) {
+      sens = gState.audioSensitivity;
+      xSemaphoreGive(stateMutex);
+    }
+    audioDsp.sample(gAudio, sens);
+
+    if (millis() - lastSyncMs >= 2500) {
+      lastSyncMs = millis();
+      syncFromFirebase();
+    }
+    vTaskDelay(1);
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  stateMutex = xSemaphoreCreateMutex();
+
+  // Initialize 64x64 HUB75 DMA Panel
+  HUB75_I2S_CFG::i2s_pins pins = {
+    HUB75_R1_PIN, HUB75_G1_PIN, HUB75_B1_PIN,
+    HUB75_R2_PIN, HUB75_G2_PIN, HUB75_B2_PIN,
+    HUB75_A_PIN, HUB75_B_PIN, HUB75_C_PIN, HUB75_D_PIN, HUB75_E_PIN,
+    HUB75_LAT_PIN, HUB75_OE_PIN, HUB75_CLK_PIN
+  };
+
+  HUB75_I2S_CFG mxconfig(PANEL_RES_X, PANEL_RES_Y, PANEL_CHAIN, pins);
+  mxconfig.double_buff = true;
+  mxconfig.clkphase = false;
+
+  dma_display = new MatrixPanel_I2S_DMA(mxconfig);
+  dma_display->begin();
+  dma_display->setBrightness8(110);
+  dma_display->clearScreen();
+
+  audioDsp.begin();
+
+  // Connect Wi-Fi + NTP clock
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  configTzTime(POSIX_TZ, "pool.ntp.org", "time.nist.gov");
+
+  xTaskCreatePinnedToCore(networkAndAudioTask, "NetAudio", 8192, nullptr, 1, nullptr, 0);
+}
+
+// Core 1 Loop: Dedicated 60 FPS DMA HUB75 Render Loop
+void loop() {
+  LightboxState st;
+  AudioState au;
+  if (xSemaphoreTake(stateMutex, 10)) {
+    st = gState;
+    au = gAudio;
+    xSemaphoreGive(stateMutex);
+  }
+
+  if (!st.power) {
+    dma_display->clearScreen();
+    dma_display->flipDMABuffer();
+    delay(40);
+    return;
+  }
+
+  // Enforce safe hardware brightness cap for 5V/5A USB-C PSU
+  uint8_t hwBrightness = map(constrain(st.brightness, 5, 100), 5, 100, 12, MAX_SAFE_BRIGHTNESS);
+  dma_display->setBrightness8(hwBrightness);
+
+  String activeMode = st.mode;
+  if (activeMode == "smart_auto") {
+    activeMode = (st.autoMusicOnSpotify && st.spotifyPlaying) ? "music" : "art";
+  }
+
+  float t = (millis() / 1000.0f) * st.speed;
+
+  if (activeMode == "music") {
+    if (st.musicStyle == "spectrum") {
+      LightboxShaders::renderAudioSpectrum(dma_display, st, au);
+    } else {
+      LightboxShaders::renderAudioWaves(dma_display, st, au, t);
+    }
+  } else if (activeMode == "clock") {
+    LightboxShaders::renderClock(dma_display, st, t);
+  } else if (activeMode == "mta") {
+    LightboxShaders::renderMta(dma_display, st);
+  } else {
+    if (st.artPattern == "aurora") {
+      LightboxShaders::renderAurora(dma_display, st, t);
+    } else if (st.artPattern == "plasma") {
+      LightboxShaders::renderPlasma(dma_display, st, t);
+    } else {
+      LightboxShaders::renderWaves(dma_display, st, t);
+    }
+  }
+
+  dma_display->flipDMABuffer();
+  delay(16); // ~60 FPS
+}

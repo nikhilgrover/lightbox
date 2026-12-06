@@ -1,0 +1,276 @@
+import React from 'react';
+import { AudioFrame, LightboxConfig, MusicStyle, SpotifyTrackState } from '../types/lightbox';
+import {
+  Disc3,
+  Mic,
+  MicOff,
+  Music2,
+  Radio,
+  SkipForward,
+  Sparkles,
+  Volume2,
+} from 'lucide-react';
+import {
+  clearSpotifyToken,
+  getStoredSpotifyToken,
+  isSpotifyConfigured,
+  startSpotifyLogin,
+} from '../services/spotifyService';
+
+interface MusicPanelProps {
+  config: LightboxConfig;
+  audioFrame: AudioFrame;
+  audioMode: 'off' | 'mic' | 'demo_beat';
+  spotify: SpotifyTrackState | null;
+  micError: string | null;
+  onUpdateConfig: (patch: Partial<LightboxConfig>) => void;
+  onStartMic: () => void;
+  onSetAudioMode: (mode: 'off' | 'demo_beat') => void;
+  onNextDemoTrack: () => void;
+  onToggleDemoPlay: () => void;
+}
+
+const MUSIC_STYLES: { id: MusicStyle; label: string; desc: string }[] = [
+  { id: 'audio_waves', label: 'Audio Horizon', desc: 'Flowing bass & mid waves' },
+  { id: 'album_eq', label: 'Album Art + EQ', desc: 'Cover art & bottom EQ' },
+  { id: 'spectrum', label: '16-Band Spectrum', desc: 'Classic peak-hold bars' },
+  { id: 'radial', label: 'Radial Pulse', desc: 'Concentric beat rings' },
+  { id: 'beat_aurora', label: 'Beat Aurora', desc: 'Rhythm-driven curtains' },
+];
+
+export const MusicPanel: React.FC<MusicPanelProps> = ({
+  config,
+  audioFrame,
+  audioMode,
+  spotify,
+  micError,
+  onUpdateConfig,
+  onStartMic,
+  onSetAudioMode,
+  onNextDemoTrack,
+  onToggleDemoPlay,
+}) => {
+  const hasLiveSpotify = Boolean(getStoredSpotifyToken());
+  const spotifyReady = isSpotifyConfigured();
+
+  return (
+    <div className="space-y-4">
+      {/* Spotify / Echo Dot Playback Card */}
+      <div className="p-4 rounded-2xl bg-zinc-900/80 border border-zinc-800 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+              <Music2 className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="text-xs font-bold text-white">Spotify Connect (Echo Dot / Phone)</h3>
+              <p className="text-[11px] text-zinc-400">
+                {spotify ? `${spotify.deviceName} • ${spotify.source === 'spotify_live' ? 'Live API' : 'Demo Track'}` : 'Not playing'}
+              </p>
+            </div>
+          </div>
+
+          {hasLiveSpotify ? (
+            <button
+              onClick={() => clearSpotifyToken()}
+              className="px-2.5 py-1 rounded-lg bg-zinc-800 text-zinc-300 hover:text-white text-[11px] font-semibold"
+            >
+              Disconnect
+            </button>
+          ) : spotifyReady ? (
+            <button
+              onClick={() => startSpotifyLogin()}
+              className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold text-xs transition-colors"
+            >
+              Link Spotify
+            </button>
+          ) : (
+            <span className="px-2 py-1 rounded-lg bg-zinc-950 border border-zinc-800 text-[10px] font-mono text-zinc-400">
+              Demo Mode
+            </span>
+          )}
+        </div>
+
+        {/* Active Track Strip */}
+        {spotify && (
+          <div className="p-3 rounded-xl bg-zinc-950/90 border border-zinc-800/80 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div
+                className="w-10 h-10 rounded-lg shrink-0 flex items-center justify-center border border-white/10"
+                style={{
+                  background: spotify.extractedPalette
+                    ? `linear-gradient(135deg, ${spotify.extractedPalette[0]}, ${spotify.extractedPalette[1]}, ${spotify.extractedPalette[2]})`
+                    : '#27272a',
+                }}
+              >
+                <Disc3 className={`w-5 h-5 text-white/90 ${spotify.isPlaying ? 'animate-spin' : ''}`} style={{ animationDuration: '5s' }} />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-white truncate">{spotify.title}</p>
+                <p className="text-[11px] text-zinc-400 truncate">
+                  {spotify.artist} • {spotify.album}
+                </p>
+              </div>
+            </div>
+
+            {spotify.source === 'demo' && (
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  onClick={onToggleDemoPlay}
+                  className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-[11px] font-semibold text-zinc-200"
+                >
+                  {spotify.isPlaying ? 'Pause' : 'Play'}
+                </button>
+                <button
+                  onClick={onNextDemoTrack}
+                  className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200"
+                  title="Next demo track & album palette"
+                >
+                  <SkipForward className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Album Art Auto-Palette Toggle */}
+        <label className="flex items-center justify-between pt-1 cursor-pointer">
+          <div className="flex items-center gap-2">
+            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+            <span className="text-xs text-zinc-300">Auto-match colors from album cover</span>
+          </div>
+          <input
+            type="checkbox"
+            checked={config.useAlbumPalette}
+            onChange={(e) => onUpdateConfig({ useAlbumPalette: e.target.checked })}
+            className="w-4 h-4 accent-amber-400 rounded"
+          />
+        </label>
+      </div>
+
+      {/* Live Audio FFT Source (Test with your room Echo Dot right now!) */}
+      <div className="p-4 rounded-2xl bg-zinc-900/80 border border-zinc-800 space-y-3">
+        <div className="flex items-center justify-between">
+          <div>
+            <h3 className="text-xs font-bold text-white">Room Audio FFT (Echo Dot Reactivity)</h3>
+            <p className="text-[11px] text-zinc-400">
+              Test right now with your laptop/phone mic while Echo Dot plays
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2">
+          <button
+            onClick={onStartMic}
+            className={`flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl text-xs font-bold border transition-all ${
+              audioMode === 'mic'
+                ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:border-zinc-700'
+            }`}
+          >
+            <Mic className="w-3.5 h-3.5" />
+            <span>Live Mic</span>
+          </button>
+
+          <button
+            onClick={() => onSetAudioMode('demo_beat')}
+            className={`flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl text-xs font-bold border transition-all ${
+              audioMode === 'demo_beat'
+                ? 'bg-amber-400/20 border-amber-400 text-amber-300'
+                : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:border-zinc-700'
+            }`}
+          >
+            <Radio className="w-3.5 h-3.5" />
+            <span>Demo Beat</span>
+          </button>
+
+          <button
+            onClick={() => onSetAudioMode('off')}
+            className={`flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl text-xs font-bold border transition-all ${
+              audioMode === 'off'
+                ? 'bg-zinc-800 border-zinc-600 text-white'
+                : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:border-zinc-700'
+            }`}
+          >
+            <MicOff className="w-3.5 h-3.5" />
+            <span>Silent</span>
+          </button>
+        </div>
+
+        {micError && (
+          <p className="text-[11px] text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded-lg px-2.5 py-1.5">
+            {micError}
+          </p>
+        )}
+
+        {/* Live 16-Band FFT Visualizer Strip */}
+        <div className="h-12 px-2.5 py-2 rounded-xl bg-zinc-950 border border-zinc-800/80 flex items-end gap-1">
+          {audioFrame.bands.map((val, i) => (
+            <div
+              key={i}
+              className="flex-1 rounded-t-sm transition-all duration-75"
+              style={{
+                height: `${Math.max(8, Math.round(val * 100))}%`,
+                backgroundColor:
+                  i < 4 ? '#f59e0b' : i < 10 ? '#ec4899' : '#38bdf8',
+              }}
+            />
+          ))}
+        </div>
+
+        {/* Reactivity Slider */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-xs">
+            <span className="flex items-center gap-1.5 text-zinc-300">
+              <Volume2 className="w-3.5 h-3.5 text-amber-400" />
+              Audio Sensitivity
+            </span>
+            <span className="font-mono text-zinc-400">
+              {Math.round(config.audioSensitivity * 100)}%
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0.3}
+            max={2.4}
+            step={0.05}
+            value={config.audioSensitivity}
+            onChange={(e) => onUpdateConfig({ audioSensitivity: parseFloat(e.target.value) })}
+            className="w-full lightbox-slider"
+          />
+        </div>
+      </div>
+
+      {/* Music Visualizer Style Picker */}
+      <div className="space-y-2">
+        <h3 className="text-xs font-bold text-white">Music Visualizer Style</h3>
+        <div className="grid grid-cols-2 gap-2">
+          {MUSIC_STYLES.map((style) => {
+            const active = config.mode === 'music' && config.musicStyle === style.id;
+            return (
+              <button
+                key={style.id}
+                onClick={() =>
+                  onUpdateConfig({
+                    power: true,
+                    mode: 'music',
+                    musicStyle: style.id,
+                    activePresetId: null,
+                  })
+                }
+                className={`p-3 rounded-xl border text-left transition-all ${
+                  active
+                    ? 'bg-amber-400/15 border-amber-400/60 text-white'
+                    : 'bg-zinc-900/60 border-zinc-800 text-zinc-300 hover:border-zinc-700'
+                }`}
+              >
+                <p className="text-xs font-bold">{style.label}</p>
+                <p className="text-[11px] text-zinc-400 mt-0.5">{style.desc}</p>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+};

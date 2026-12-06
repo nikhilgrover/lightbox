@@ -1,0 +1,79 @@
+#pragma once
+#include <Arduino.h>
+
+struct Rgb8 {
+  uint8_t r;
+  uint8_t g;
+  uint8_t b;
+};
+
+struct MtaRow {
+  char route[4];
+  char dest[12];
+  int minutes;
+  Rgb8 color;
+  Rgb8 textColor;
+};
+
+struct AudioState {
+  float bands[16];
+  float bass;
+  float mid;
+  float treble;
+  float energy;
+  float beatDecay;
+};
+
+struct LightboxState {
+  bool power = true;
+  String mode = "art";            // smart_auto | art | music | clock | mta
+  String artPattern = "waves";    // waves | aurora | plasma | lava | fireplace | rain | gradient | mosaic
+  String musicStyle = "audio_waves"; // audio_waves | spectrum | radial | album_eq | beat_aurora
+  String clockStyle = "minimal_wave";
+  bool clock24h = false;
+
+  uint8_t brightness = 68;        // 5..100 (scaled safely to MAX_SAFE_BRIGHTNESS)
+  float speed = 1.0f;
+  float scale = 1.0f;
+  float audioSensitivity = 1.15f;
+  bool useAlbumPalette = true;
+  bool autoMusicOnSpotify = true;
+
+  Rgb8 palette[3] = {
+    {3, 37, 108},
+    {6, 182, 212},
+    {165, 243, 252}
+  };
+
+  // Live Spotify playback synced from Firebase Functions
+  bool spotifyPlaying = false;
+  String spotifyTitle = "";
+  String spotifyArtist = "";
+
+  // Live NYC MTA arrivals synced from Firebase Functions
+  int mtaCount = 0;
+  MtaRow mtaRows[4];
+};
+
+inline Rgb8 parseHexRgb(const char* hex, Rgb8 fallback = {6, 182, 212}) {
+  if (!hex || strlen(hex) < 6) return fallback;
+  const char* p = (hex[0] == '#') ? hex + 1 : hex;
+  uint32_t v = strtoul(p, nullptr, 16);
+  return {
+    static_cast<uint8_t>((v >> 16) & 0xFF),
+    static_cast<uint8_t>((v >> 8) & 0xFF),
+    static_cast<uint8_t>(v & 0xFF)
+  };
+}
+
+inline Rgb8 samplePalette3(const Rgb8 pal[3], float t) {
+  t = constrain(t, 0.0f, 1.0f);
+  const Rgb8& a = (t <= 0.5f) ? pal[0] : pal[1];
+  const Rgb8& b = (t <= 0.5f) ? pal[1] : pal[2];
+  float k = (t <= 0.5f) ? (t * 2.0f) : ((t - 0.5f) * 2.0f);
+  return {
+    static_cast<uint8_t>(a.r + (b.r - a.r) * k),
+    static_cast<uint8_t>(a.g + (b.g - a.g) * k),
+    static_cast<uint8_t>(a.b + (b.b - a.b) * k)
+  };
+}

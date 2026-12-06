@@ -1,0 +1,28 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Allowlist household members via email or dedicated device API key
+    function isHouseholdMember() {
+      return request.auth != null && (
+        request.auth.token.email in [
+          'nikhil_ihs@hotmail.com'
+          // Add your wife's Google email here before deploying
+        ]
+      );
+    }
+
+    match /devices/{deviceId} {
+      allow read, write: if isHouseholdMember();
+
+      match /presets/{presetId} {
+        allow read, write: if isHouseholdMember();
+      }
+
+      // Private OAuth refresh tokens only accessible by Cloud Functions Admin SDK
+      match /secrets/{docId} {
+        allow read, write: if false;
+      }
+    }
+  }
+}

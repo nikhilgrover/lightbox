@@ -1,0 +1,10 @@
+{
+  "name": "Lightbox — 64×64 LED Art Canvas",
+  "short_name": "Lightbox",
+  "description": "Control your 64×64 programmable LED art canvas with Spotify sync, generative waves, clock, and NYC MTA subway arrivals.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090b10",
+  "theme_color": "#090b10",
+  "orientation": "portrait"
+}

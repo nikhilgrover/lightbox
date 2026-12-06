@@ -1,0 +1,31 @@
+@import "tailwindcss";
+
+@layer base {
+  html, body {
+    background-color: #090b10;
+    color: #f4f4f5;
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+  }
+}
+
+/* Custom sleek range slider for mobile & desktop */
+input[type="range"].lightbox-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 9999px;
+  background: #27272a;
+  outline: none;
+}
+
+input[type="range"].lightbox-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: #fbbf24;
+  border: 2px solid #090b10;
+  cursor: pointer;
+  box-shadow: 0 0 10px rgba(251, 191, 36, 0.4);
+}

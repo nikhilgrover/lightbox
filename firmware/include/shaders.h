@@ -1,0 +1,174 @@
+#pragma once
+#include <ESP32-HUB75-MatrixPanel-I2S-DMA.h>
+#include <time.h>
+#include "config_model.h"
+
+namespace LightboxShaders {
+
+inline void renderWaves(MatrixPanel_I2S_DMA* dma, const LightboxState& st, float t) {
+  float s = max(0.35f, st.scale);
+  for (int y = 0; y < 64; y++) {
+    float ny = y / 64.0f;
+    float depth = 0.25f + 0.75f * (1.0f - ny * 0.55f);
+    for (int x = 0; x < 64; x++) {
+      float nx = (x / 64.0f) * 6.28318f * s;
+      float w1 = sinf(nx * 1.2f + t * 1.1f) * 0.11f;
+      float w2 = sinf(nx * 2.1f - t * 0.75f + 1.4f) * 0.065f;
+      float w3 = cosf(nx * 0.7f + ny * 3.0f + t * 0.5f) * 0.05f;
+      float waveY = ny + w1 + w2 + w3;
+      float bands = sinf(waveY * 3.14159f * 3.8f - t * 0.4f) * 0.5f + 0.5f;
+      float crest = bands * bands;
+      Rgb8 c = samplePalette3(st.palette, min(1.0f, crest * 0.82f + (1.0f - ny) * 0.24f));
+      dma->drawPixelRGB888(x, y, c.r * depth, c.g * depth, c.b * depth);
+    }
+  }
+}
+
+inline void renderAurora(MatrixPanel_I2S_DMA* dma, const LightboxState& st, float t) {
+  float s = max(0.35f, st.scale);
+  for (int y = 0; y < 64; y++) {
+    float ny = y / 64.0f;
+    for (int x = 0; x < 64; x++) {
+      float nx = (x / 64.0f) * s;
+      float curtain = sinf(nx * 5.2f + t * 0.7f + sinf(ny * 2.5f - t * 0.4f) * 1.3f) * 0.5f + 0.5f;
+      float ribbon = sinf(nx * 9.0f - t * 1.1f + ny * 1.8f) * 0.5f + 0.5f;
+      float d = (ny - 0.42f + curtain * 0.16f) * 2.8f;
+      float env = expf(-(d * d));
+      float intensity = (curtain * 0.65f + ribbon * 0.35f) * env;
+      Rgb8 c = samplePalette3(st.palette, min(1.0f, 0.15f + intensity * 0.95f));
+      float boost = 0.18f + intensity * 1.05f;
+      dma->drawPixelRGB888(
+        x, y,
+        min(255.0f, c.r * boost),
+        min(255.0f, c.g * boost),
+        min(255.0f, c.b * boost)
+      );
+    }
+  }
+}
+
+inline void renderPlasma(MatrixPanel_I2S_DMA* dma, const LightboxState& st, float t) {
+  float s = max(0.35f, st.scale);
+  for (int y = 0; y < 64; y++) {
+    float v = (y / 16.0f) * s;
+    for (int x = 0; x < 64; x++) {
+      float u = (x / 16.0f) * s;
+      float p = sinf(u + t) + sinf(v * 1.1f - t * 0.8f) + sinf((u + v) * 0.8f + t * 0.6f);
+      float val = p * 0.166f + 0.5f;
+      Rgb8 c = samplePalette3(st.palette, val);
+      dma->drawPixelRGB888(x, y, c.r, c.g, c.b);
+    }
+  }
+}
+
+inline void renderAudioSpectrum(MatrixPanel_I2S_DMA* dma, const LightboxState& st, const AudioState& audio) {
+  static float peakHold[16] = {0};
+  dma->fillScreenRGB888(st.palette[0].r / 5, st.palette[0].g / 5, st.palette[0].b / 5);
+
+  for (int b = 0; b < 16; b++) {
+    int barH = static_cast<int>(constrain(audio.bands[b], 0.0f, 1.0f) * 54.0f);
+    if (barH >= peakHold[b]) peakHold[b] = barH;
+    else peakHold[b] = max(0.0f, peakHold[b] - 0.38f);
+
+    int x0 = b * 4;
+    for (int h = 0; h < barH; h++) {
+      Rgb8 c = samplePalette3(st.palette, 0.15f + (h / 54.0f) * 0.85f);
+      int y = 62 - h;
+      dma->drawFastHLine(x0, y, 3, dma->color565(c.r, c.g, c.b));
+    }
+    int py = max(2, static_cast<int>(62 - peakHold[b]));
+    dma->drawFastHLine(x0, py, 3, dma->color565(255, 255, 255));
+  }
+}
+
+inline void renderAudioWaves(MatrixPanel_I2S_DMA* dma, const LightboxState& st, const AudioState& audio, float t) {
+  float s = max(0.35f, st.scale);
+  for (int x = 0; x < 64; x++) {
+    int bandIdx = min(15, (x * 16) / 64);
+    float bandE = audio.bands[bandIdx];
+    float nx = (x / 64.0f) * 6.28318f * s;
+    float center = 34.0f - bandE * 18.0f
+      - sinf(nx * 1.5f + t * 2.2f) * (4.0f + audio.bass * 9.0f)
+      - cosf(nx * 3.0f - t * 1.6f) * (2.0f + audio.mid * 5.0f);
+
+    for (int y = 0; y < 64; y++) {
+      if (y > center) {
+        float depth = min(1.0f, (y - center) / 30.0f);
+        Rgb8 c = samplePalette3(st.palette, 0.85f - depth * 0.7f + audio.beatDecay * 0.15f);
+        float k = 0.95f - depth * 0.45f;
+        dma->drawPixelRGB888(x, y, c.r * k, c.g * k, c.b * k);
+      } else {
+        float dist = fabsf(y - center);
+        float glow = expf(-dist * 0.22f) * (0.65f + audio.beatDecay * 0.55f);
+        uint8_t r = min(255.0f, st.palette[0].r * 0.3f + st.palette[2].r * glow);
+        uint8_t g = min(255.0f, st.palette[0].g * 0.3f + st.palette[2].g * glow);
+        uint8_t b = min(255.0f, st.palette[0].b * 0.3f + st.palette[2].b * glow);
+        dma->drawPixelRGB888(x, y, r, g, b);
+      }
+    }
+  }
+}
+
+inline void renderClock(MatrixPanel_I2S_DMA* dma, const LightboxState& st, float t) {
+  renderWaves(dma, st, t * 0.55f);
+  // Subtle dark tint behind clock text for crisp readability
+  for (int y = 16; y < 48; y++) {
+    for (int x = 4; x < 60; x++) {
+      // Gentle vignette box
+      if (y == 16 || y == 47 || x == 4 || x == 59) continue;
+    }
+  }
+  struct tm timeinfo;
+  if (!getLocalTime(&timeinfo, 10)) {
+    dma->setTextSize(1);
+    dma->setTextColor(dma->color565(255, 255, 255));
+    dma->setCursor(12, 28);
+    dma->print("SYNCING");
+    return;
+  }
+
+  int hr = st.clock24h ? timeinfo.tm_hour : (timeinfo.tm_hour % 12 ? timeinfo.tm_hour % 12 : 12);
+  char buf[8];
+  snprintf(buf, sizeof(buf), "%d:%02d", hr, timeinfo.tm_min);
+
+  dma->setTextSize(2);
+  dma->setTextColor(dma->color565(255, 255, 255));
+  dma->setCursor(strlen(buf) <= 4 ? 10 : 4, 22);
+  dma->print(buf);
+}
+
+inline void renderMta(MatrixPanel_I2S_DMA* dma, const LightboxState& st) {
+  dma->fillScreenRGB888(5, 6, 9);
+  dma->fillRect(0, 0, 64, 10, dma->color565(18, 20, 28));
+  dma->drawFastHLine(0, 10, 64, dma->color565(120, 90, 20));
+
+  dma->setTextSize(1);
+  dma->setTextColor(dma->color565(251, 191, 36));
+  dma->setCursor(2, 1);
+  dma->print("NYC MTA");
+
+  for (int i = 0; i < st.mtaCount && i < 4; i++) {
+    const MtaRow& row = st.mtaRows[i];
+    int y = 13 + i * 13;
+    dma->fillCircle(6, y + 4, 5, dma->color565(row.color.r, row.color.g, row.color.b));
+    dma->setTextColor(dma->color565(row.textColor.r, row.textColor.g, row.textColor.b));
+    dma->setCursor(4, y + 1);
+    dma->print(row.route);
+
+    dma->setTextColor(dma->color565(235, 240, 248));
+    dma->setCursor(14, y + 1);
+    char shortDest[7];
+    strncpy(shortDest, row.dest, 6);
+    shortDest[6] = '\0';
+    dma->print(shortDest);
+
+    char eta[6];
+    if (row.minutes <= 0) strcpy(eta, "NOW");
+    else snprintf(eta, sizeof(eta), "%dm", row.minutes);
+    dma->setTextColor(row.minutes <= 2 ? dma->color565(52, 211, 153) : dma->color565(251, 191, 36));
+    dma->setCursor(48, y + 1);
+    dma->print(eta);
+  }
+}
+
+} // namespace LightboxShaders
