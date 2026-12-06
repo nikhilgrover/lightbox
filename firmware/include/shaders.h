@@ -193,4 +193,104 @@ inline void renderSetupPortal(MatrixPanel_I2S_DMA* dma) {
   dma->print("-Setup");
 }
 
+inline Rgb8 hsvToRgb(float hueDeg) {
+  float h = fmodf(fmodf(hueDeg, 360.0f) + 360.0f, 360.0f);
+  float x = 1.0f - fabsf(fmodf(h / 60.0f, 2.0f) - 1.0f);
+  float r = 0, g = 0, b = 0;
+  if (h < 60) { r = 1; g = x; }
+  else if (h < 120) { r = x; g = 1; }
+  else if (h < 180) { g = 1; b = x; }
+  else if (h < 240) { g = x; b = 1; }
+  else if (h < 300) { r = x; b = 1; }
+  else { r = 1; b = x; }
+  return {
+    static_cast<uint8_t>(r * 255.0f),
+    static_cast<uint8_t>(g * 255.0f),
+    static_cast<uint8_t>(b * 255.0f)
+  };
+}
+
+inline void renderText(MatrixPanel_I2S_DMA* dma, const LightboxState& st, float t) {
+  // 1) Render background layer
+  if (st.textBackdrop == "waves") {
+    renderWaves(dma, st, t * 0.55f);
+  } else if (st.textBackdrop == "aurora") {
+    renderAurora(dma, st, t * 0.55f);
+  } else if (st.textBackdrop == "gradient") {
+    renderPlasma(dma, st, t * 0.35f);
+  } else {
+    dma->fillScreenRGB888(4, 5, 8);
+  }
+
+  String msg = st.textMessage.length() > 0 ? st.textMessage : String("LIGHTBOX");
+  msg.toUpperCase();
+
+  uint8_t sz = constrain(st.textSize, 1, 3);
+  int charW = 6 * sz;
+  int charH = 8 * sz;
+  bool bold = (st.textFont == "bold_block");
+
+  // Resolve text color (solid, theme palette sweep, or animated rainbow)
+  Rgb8 col = st.textColor;
+  if (st.textColorMode == "palette") {
+    float wave = 0.5f + 0.5f * sinf(t * 1.4f);
+    col = samplePalette3(st.palette, 0.4f + wave * 0.6f);
+  } else if (st.textColorMode == "rainbow") {
+    col = hsvToRgb(t * 75.0f);
+  }
+
+  dma->setTextWrap(false);
+  dma->setTextSize(sz);
+
+  auto drawLine = [&](const String& line, int x, int y) {
+    // Drop shadow for legibility over ambient backgrounds
+    dma->setTextColor(dma->color565(0, 0, 0));
+    dma->setCursor(x + 1, y + 1);
+    dma->print(line);
+
+    dma->setTextColor(dma->color565(col.r, col.g, col.b));
+    dma->setCursor(x, y);
+    dma->print(line);
+    if (bold) {
+      dma->setCursor(x + 1, y);
+      dma->print(line);
+    }
+  };
+
+  if (st.textScrolling) {
+    int textW = msg.length() * charW;
+    int travel = textW + 72;
+    float pxPerSec = max(8.0f, static_cast<float>(st.textScrollSpeed));
+    int offset = static_cast<int>(fmodf((millis() / 1000.0f) * pxPerSec, static_cast<float>(travel)));
+    int x = 66 - offset;
+    int y = max(2, (64 - charH) / 2);
+    drawLine(msg, x, y);
+  } else {
+    // Word-wrap into up to 4 centered lines for static mode
+    int maxChars = max(1, 60 / charW);
+    String lines[4];
+    int lineCount = 0;
+    int pos = 0;
+    while (pos < static_cast<int>(msg.length()) && lineCount < 4) {
+      while (pos < static_cast<int>(msg.length()) && msg[pos] == ' ') pos++;
+      if (pos >= static_cast<int>(msg.length())) break;
+      int end = min(static_cast<int>(msg.length()), pos + maxChars);
+      if (end < static_cast<int>(msg.length()) && msg[end] != ' ') {
+        int spaceIdx = msg.lastIndexOf(' ', end);
+        if (spaceIdx > pos) end = spaceIdx;
+      }
+      lines[lineCount++] = msg.substring(pos, end);
+      pos = end;
+    }
+
+    int totalH = lineCount * (charH + 2) - 2;
+    int startY = max(2, (64 - totalH) / 2);
+    for (int i = 0; i < lineCount; i++) {
+      int lw = lines[i].length() * charW;
+      int x = max(1, (64 - lw) / 2);
+      drawLine(lines[i], x, startY + i * (charH + 2));
+    }
+  }
+}
+
 } // namespace LightboxShaders

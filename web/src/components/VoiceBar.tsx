@@ -4,25 +4,26 @@ import { LightboxConfig } from '../types/lightbox';
 import { parseVoiceCommand } from '../services/voiceCommandParser';
 
 interface VoiceBarProps {
+  config: LightboxConfig;
   onApplyPatch: (patch: Partial<LightboxConfig>) => void;
 }
 
 const EXAMPLE_COMMANDS = [
   'Ocean waves',
+  'Scroll Welcome Home',
   'Show subway',
   'Album cover',
   'Warm sunset waves at 40%',
-  'Cozy fireplace',
   'Analog clock',
 ];
 
-export const VoiceBar: React.FC<VoiceBarProps> = ({ onApplyPatch }) => {
+export const VoiceBar: React.FC<VoiceBarProps> = ({ config, onApplyPatch }) => {
   const [text, setText] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
 
   const runCommand = (utterance: string) => {
-    const res = parseVoiceCommand(utterance);
+    const res = parseVoiceCommand(utterance, config);
     setFeedback(res.summary);
     if (res.matched) {
       onApplyPatch(res.patch);

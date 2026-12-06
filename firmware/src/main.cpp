@@ -61,6 +61,18 @@ void syncFromFirebase() {
           gState.palette[1] = parseHexRgb(pal[1], gState.palette[1]);
           gState.palette[2] = parseHexRgb(pal[2], gState.palette[2]);
         }
+
+        JsonObject txt = cfg["text"];
+        if (!txt.isNull()) {
+          gState.textMessage = String((const char*)(txt["message"] | "WELCOME HOME"));
+          gState.textScrolling = txt["scrolling"] | true;
+          gState.textScrollSpeed = txt["scrollSpeed"] | 30;
+          gState.textFont = String((const char*)(txt["font"] | "pixel_5x7"));
+          gState.textSize = txt["size"] | 2;
+          gState.textColorMode = String((const char*)(txt["colorMode"] | "palette"));
+          gState.textColor = parseHexRgb(txt["color"] | "#fbbf24", gState.textColor);
+          gState.textBackdrop = String((const char*)(txt["backdrop"] | "waves"));
+        }
       }
 
       JsonObject sp = doc["spotify"];
@@ -189,6 +201,8 @@ void loop() {
     LightboxShaders::renderClock(dma_display, st, t);
   } else if (activeMode == "mta") {
     LightboxShaders::renderMta(dma_display, st);
+  } else if (activeMode == "text") {
+    LightboxShaders::renderText(dma_display, st, t);
   } else {
     if (st.artPattern == "aurora") {
       LightboxShaders::renderAurora(dma_display, st, t);

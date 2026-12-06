@@ -6,8 +6,16 @@ import {
   MtaArrivalItem,
   SpotifyTrackState,
 } from '../types/lightbox';
-import { hexToRgb, lerpRgb, RGB, samplePalette3, scaleRgb } from './colorUtils';
-import { drawFilledCircle, drawText3x5, drawText5x7, setPixel } from './pixelFont';
+import { hexToRgb, RGB, samplePalette3, scaleRgb } from './colorUtils';
+import {
+  drawFilledCircle,
+  drawStyledText,
+  drawText3x5,
+  drawText5x7,
+  getStyledFontMetrics,
+  measureStyledTextWidth,
+  setPixel,
+} from './pixelFont';
 
 export interface RenderContext {
   nowMs: number;
@@ -96,7 +104,7 @@ export class MatrixRenderer {
   } {
     const now = new Date(ctx.nowMs);
     const resolvedMode = resolveEffectiveMode(ctx.config, ctx.spotify, now);
-    const sig = `${ctx.config.power}-${resolvedMode}-${ctx.config.artPattern}-${ctx.config.musicStyle}-${ctx.config.clockStyle}-${ctx.config.activePresetId}`;
+    const sig = `${ctx.config.power}-${resolvedMode}-${ctx.config.artPattern}-${ctx.config.musicStyle}-${ctx.config.clockStyle}-${ctx.config.text.backdrop}-${ctx.config.activePresetId}`;
 
     if (this.lastSignature && sig !== this.lastSignature) {
       this.prevBuf.set(this.outputBuf);
@@ -133,6 +141,9 @@ export class MatrixRenderer {
           break;
         case 'mta':
           this.renderMta(ctx, now);
+          break;
+        case 'text':
+          this.renderText(ctx, palette);
           break;
       }
     }
@@ -636,6 +647,107 @@ export class MatrixRenderer {
           setPixel(this.currentBuf, x, yBase + 11, [35, 40, 52]);
         }
       }
+    });
+  }
+
+  private renderText(ctx: RenderContext, palette: [RGB, RGB, RGB]) {
+    const { config, nowMs } = ctx;
+    const tc = config.text;
+    const rawMsg = (tc.message || 'LIGHTBOX').trim() || 'LIGHTBOX';
+
+    // 1) Render subtle backdrop
+    if (tc.backdrop === 'obsidian') {
+      for (let y = 0; y < 64; y++) {
+        for (let x = 0; x < 64; x++) {
+          setPixel(this.currentBuf, x, y, [4, 5, 8]);
+        }
+      }
+    } else {
+      this.renderArt(tc.backdrop, nowMs, config.speed * 0.55, config.scale, palette);
+      for (let i = 0; i < this.currentBuf.length; i++) {
+        this.currentBuf[i] *= 0.34;
+      }
+    }
+
+    // 2) Dynamic per-pixel text color resolver
+    const solidRgb = hexToRgb(tc.color || '#fbbf24');
+    const tSec = nowMs / 1000;
+    const colorAt = (px: number, py: number): RGB => {
+      if (tc.colorMode === 'solid') return solidRgb;
+      if (tc.colorMode === 'palette') {
+        const wave = ((px / 64 + py / 128 + tSec * 0.18) % 1 + 1) % 1;
+        // Favor the brighter mid-to-highlight stops so letters stay super legible
+        return samplePalette3(palette, 0.35 + wave * 0.65);
+      }
+      // Smooth rainbow hue sweep
+      const hue = (((px * 4.5 + tSec * 90) % 360) + 360) % 360;
+      const c = 1;
+      const x = 1 - Math.abs(((hue / 60) % 2) - 1);
+      let r = 0, g = 0, b = 0;
+      if (hue < 60) [r, g, b] = [c, x, 0];
+      else if (hue < 120) [r, g, b] = [x, c, 0];
+      else if (hue < 180) [r, g, b] = [0, c, x];
+      else if (hue < 240) [r, g, b] = [0, x, c];
+      else if (hue < 300) [r, g, b] = [x, 0, c];
+      else [r, g, b] = [c, 0, x];
+      return [r * 255, g * 255, b * 255];
+    };
+
+    const { glyphH, lineAdvance } = getStyledFontMetrics(tc.font, tc.size);
+
+    // 3) Scrolling marquee mode
+    if (tc.scrolling) {
+      const textWidth = measureStyledTextWidth(rawMsg, tc.font, tc.size);
+      const travel = textWidth + 72; // Enter cleanly from right edge and exit left edge
+      const pxPerSec = Math.max(8, Math.min(90, tc.scrollSpeed));
+      const offset = ((nowMs / 1000) * pxPerSec) % travel;
+      const x = 66 - offset;
+      const y = Math.floor((64 - glyphH) / 2);
+      drawStyledText(this.currentBuf, rawMsg, x, y, tc.font, tc.size, colorAt);
+      return;
+    }
+
+    // 4) Static centered multi-line word-wrapped mode
+    const maxLineWidth = 60;
+    const words = rawMsg.split(/\s+/);
+    const lines: string[] = [];
+    let current = '';
+
+    for (const word of words) {
+      const candidate = current ? `${current} ${word}` : word;
+      if (measureStyledTextWidth(candidate, tc.font, tc.size) <= maxLineWidth) {
+        current = candidate;
+      } else {
+        if (current) lines.push(current);
+        // If a single word is wider than 60px, slice it cleanly into chunks
+        if (measureStyledTextWidth(word, tc.font, tc.size) > maxLineWidth) {
+          let chunk = '';
+          for (const ch of word) {
+            if (measureStyledTextWidth(chunk + ch, tc.font, tc.size) <= maxLineWidth) {
+              chunk += ch;
+            } else {
+              if (chunk) lines.push(chunk);
+              chunk = ch;
+            }
+          }
+          current = chunk;
+        } else {
+          current = word;
+        }
+      }
+    }
+    if (current) lines.push(current);
+
+    const maxVisibleLines = Math.max(1, Math.floor(60 / lineAdvance));
+    const visible = lines.slice(0, maxVisibleLines);
+    const totalHeight = visible.length * lineAdvance - (lineAdvance - glyphH);
+    const startY = Math.max(2, Math.floor((64 - totalHeight) / 2));
+
+    visible.forEach((line, idx) => {
+      const w = measureStyledTextWidth(line, tc.font, tc.size);
+      const x = Math.max(1, Math.floor((64 - w) / 2));
+      const y = startY + idx * lineAdvance;
+      drawStyledText(this.currentBuf, line, x, y, tc.font, tc.size, colorAt);
     });
   }
 }

@@ -20,6 +20,7 @@ const MODES: { id: DisplayMode; label: string }[] = [
   { id: 'smart_auto', label: 'Smart Auto' },
   { id: 'art', label: 'Ambient Art' },
   { id: 'music', label: 'Music Sync' },
+  { id: 'text', label: 'Text Sign' },
   { id: 'clock', label: 'Clock' },
   { id: 'mta', label: 'NYC Subway' },
 ];
@@ -62,7 +63,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
           <Wand2 className="w-3.5 h-3.5 text-amber-400" />
           <span>Display Mode</span>
         </div>
-        <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
+        <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
           {MODES.map((m) => (
             <button
               key={m.id}

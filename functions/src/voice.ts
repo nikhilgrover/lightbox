@@ -4,18 +4,40 @@
  */
 export interface VoiceConfigPatch {
   power?: boolean;
-  mode?: 'smart_auto' | 'art' | 'music' | 'clock' | 'mta';
+  mode?: 'smart_auto' | 'art' | 'music' | 'clock' | 'mta' | 'text';
   artPattern?: string;
   musicStyle?: string;
   palette?: [string, string, string];
   brightness?: number;
   speed?: number;
+  text?: {
+    message: string;
+    scrolling: boolean;
+  };
 }
 
 export async function interpretVoiceTranscript(
   transcript: string
 ): Promise<{ summary: string; patch: VoiceConfigPatch }> {
-  const lower = transcript.toLowerCase();
+  const lower = transcript.toLowerCase().trim();
+
+  // Custom static/scrolling message voice triggers: "say ...", "scroll ...", "display ..."
+  const msgMatch = transcript
+    .trim()
+    .match(/^(?:say|display|show text|write|scroll|banner)\s+["']?(.+?)["']?$/i);
+  if (msgMatch && msgMatch[1]) {
+    const verb = transcript.trim().split(/\s+/)[0].toLowerCase();
+    const message = msgMatch[1].trim().slice(0, 64);
+    const scrolling = verb === 'scroll';
+    return {
+      summary: `${scrolling ? 'Scrolling' : 'Static'} message: "${message}"`,
+      patch: {
+        power: true,
+        mode: 'text',
+        text: { message, scrolling },
+      },
+    };
+  }
 
   // Fast deterministic path (0ms, zero API cost)
   if (lower.includes('turn off') || lower.includes('sleep')) {

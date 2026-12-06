@@ -7,6 +7,7 @@ import {
   Sliders,
   Sparkles,
   Sun,
+  Type,
 } from 'lucide-react';
 import {
   AudioFrame,
@@ -41,9 +42,10 @@ import { MatrixSimulator } from './components/MatrixSimulator';
 import { PresetGrid } from './components/PresetGrid';
 import { MusicPanel } from './components/MusicPanel';
 import { CustomizerPanel } from './components/CustomizerPanel';
+import { TextPanel } from './components/TextPanel';
 import { VoiceBar } from './components/VoiceBar';
 
-type TabKey = 'presets' | 'music' | 'customize';
+type TabKey = 'presets' | 'music' | 'text' | 'customize';
 
 const EMPTY_AUDIO: AudioFrame = {
   bands: Array(16).fill(0),
@@ -203,6 +205,7 @@ export const App: React.FC = () => {
         artPattern: config.artPattern,
         musicStyle: config.musicStyle,
         clockStyle: config.clockStyle,
+        text: { ...config.text },
         palette: [...config.palette] as [string, string, string],
         brightness: config.brightness,
         speed: config.speed,
@@ -319,13 +322,13 @@ export const App: React.FC = () => {
             </span>
           </div>
 
-          <VoiceBar onApplyPatch={updateConfig} />
+          <VoiceBar config={config} onApplyPatch={updateConfig} />
         </section>
 
         {/* Right Column: Tabbed Wife-Friendly Controller */}
         <section className="lg:col-span-7 space-y-5">
           {/* Navigation Pills */}
-          <div className="grid grid-cols-3 gap-1.5 p-1.5 rounded-2xl bg-zinc-900/90 border border-zinc-800">
+          <div className="grid grid-cols-4 gap-1.5 p-1.5 rounded-2xl bg-zinc-900/90 border border-zinc-800">
             <button
               onClick={() => setActiveTab('presets')}
               className={`flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-bold transition-all ${
@@ -347,7 +350,19 @@ export const App: React.FC = () => {
               }`}
             >
               <Music2 className="w-3.5 h-3.5" />
-              <span>Music &amp; Echo</span>
+              <span>Music</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab('text')}
+              className={`flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-bold transition-all ${
+                activeTab === 'text'
+                  ? 'bg-zinc-800 text-amber-300 shadow'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <Type className="w-3.5 h-3.5" />
+              <span>Text</span>
             </button>
 
             <button
@@ -387,6 +402,10 @@ export const App: React.FC = () => {
               onNextDemoTrack={() => setDemoTrackIdx((i) => i + 1)}
               onToggleDemoPlay={() => setDemoPlaying((p) => !p)}
             />
+          )}
+
+          {activeTab === 'text' && (
+            <TextPanel config={config} onUpdateConfig={updateConfig} />
           )}
 
           {activeTab === 'customize' && (

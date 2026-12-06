@@ -85,6 +85,16 @@ export const DEFAULT_CONFIG: LightboxConfig = {
   clockStyle: 'minimal_wave',
   clock24h: false,
   showIndoorTemp: true,
+  text: {
+    message: 'WELCOME HOME',
+    scrolling: true,
+    scrollSpeed: 30,
+    font: 'pixel_5x7',
+    size: 2,
+    colorMode: 'palette',
+    color: '#fbbf24',
+    backdrop: 'waves',
+  },
   mta: NYC_STATIONS[0],
   schedule: {
     autoMusicOnSpotify: true,
@@ -237,6 +247,18 @@ export const BUILT_IN_PRESETS: LightboxPreset[] = [
       power: true,
       mode: 'mta',
       brightness: 75,
+    },
+  },
+  {
+    id: 'custom-marquee',
+    name: 'Message Sign',
+    subtitle: 'Custom static/scroll text',
+    emoji: '💬',
+    builtIn: true,
+    patch: {
+      power: true,
+      mode: 'text',
+      brightness: 74,
     },
   },
   {

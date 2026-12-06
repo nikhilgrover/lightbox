@@ -1,5 +1,5 @@
 import { LightboxConfig } from '../types/lightbox';
-import { BUILT_IN_PRESETS, CURATED_PALETTES } from '../data/presets';
+import { BUILT_IN_PRESETS, CURATED_PALETTES, DEFAULT_CONFIG } from '../data/presets';
 
 export interface VoiceParseResult {
   matched: boolean;
@@ -9,12 +9,42 @@ export interface VoiceParseResult {
 
 /**
  * Deterministic voice command parser that mirrors the ESP32-S3 offline ESP-SR command set
- * AND handles rich natural-language phrases (e.g. "cozy warm sunset waves at 30 percent").
+ * AND handles rich natural-language phrases (e.g. "cozy warm sunset waves at 30 percent"
+ * or "scroll Happy Birthday").
  */
-export function parseVoiceCommand(rawText: string): VoiceParseResult {
+export function parseVoiceCommand(
+  rawText: string,
+  currentConfig?: LightboxConfig
+): VoiceParseResult {
   const text = rawText.toLowerCase().trim();
   if (!text) {
     return { matched: false, summary: 'No command heard.', patch: {} };
+  }
+
+  // Custom static / scrolling text message commands:
+  // e.g. "say Happy Birthday", "scroll Dinner is ready", "display Welcome Home"
+  const msgMatch = rawText
+    .trim()
+    .match(/^(?:say|display|show text|write|scroll|banner)\s+["']?(.+?)["']?$/i);
+  if (msgMatch && msgMatch[1]) {
+    const verb = rawText.trim().split(/\s+/)[0].toLowerCase();
+    const message = msgMatch[1].trim().slice(0, 64);
+    const baseText = currentConfig?.text ?? DEFAULT_CONFIG.text;
+    const scrolling = verb === 'scroll' ? true : verb === 'display' ? false : baseText.scrolling;
+    return {
+      matched: true,
+      summary: `${scrolling ? 'Scrolling' : 'Static'} sign: "${message}"`,
+      patch: {
+        power: true,
+        mode: 'text',
+        activePresetId: null,
+        text: {
+          ...baseText,
+          message,
+          scrolling,
+        },
+      },
+    };
   }
 
   const patch: Partial<LightboxConfig> = {};

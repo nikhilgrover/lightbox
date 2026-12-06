@@ -50,6 +50,16 @@ struct LightboxState {
   String spotifyTitle = "";
   String spotifyArtist = "";
 
+  // Custom static/scrolling text sign synced from Firebase PWA
+  String textMessage = "WELCOME HOME";
+  bool textScrolling = true;
+  uint8_t textScrollSpeed = 30;
+  String textFont = "pixel_5x7";     // pixel_5x7 | compact_3x5 | bold_block | retro_serif
+  uint8_t textSize = 2;              // 1 | 2 | 3
+  String textColorMode = "palette";  // solid | palette | rainbow
+  Rgb8 textColor = {251, 191, 36};
+  String textBackdrop = "waves";     // obsidian | waves | aurora | gradient
+
   // Live NYC MTA arrivals synced from Firebase Functions
   int mtaCount = 0;
   MtaRow mtaRows[4];

@@ -3,7 +3,23 @@ export type DisplayMode =
   | 'art'
   | 'music'
   | 'clock'
-  | 'mta';
+  | 'mta'
+  | 'text';
+
+export type TextFontStyle = 'pixel_5x7' | 'compact_3x5' | 'bold_block' | 'retro_serif';
+export type TextColorMode = 'solid' | 'palette' | 'rainbow';
+export type TextBackdrop = 'obsidian' | 'waves' | 'aurora' | 'gradient';
+
+export interface TextConfig {
+  message: string;
+  scrolling: boolean;
+  scrollSpeed: number; // px per second (12 - 75)
+  font: TextFontStyle;
+  size: 1 | 2 | 3;
+  colorMode: TextColorMode;
+  color: string;
+  backdrop: TextBackdrop;
+}
 
 export type ArtPattern =
   | 'waves'
@@ -63,6 +79,7 @@ export interface LightboxConfig {
   clockStyle: ClockStyle;
   clock24h: boolean;
   showIndoorTemp: boolean;
+  text: TextConfig;
   mta: MtaConfig;
   schedule: ScheduleConfig;
   updatedAt: number;
