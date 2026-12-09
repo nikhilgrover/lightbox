@@ -162,9 +162,9 @@ inline void renderMta(MatrixPanel_I2S_DMA* dma, const LightboxState& st) {
     shortDest[6] = '\0';
     dma->print(shortDest);
 
-    char eta[6];
+    char eta[16];
     if (row.minutes <= 0) strcpy(eta, "NOW");
-    else snprintf(eta, sizeof(eta), "%dm", row.minutes);
+    else snprintf(eta, sizeof(eta), "%dm", min(row.minutes, 99));
     dma->setTextColor(row.minutes <= 2 ? dma->color565(52, 211, 153) : dma->color565(251, 191, 36));
     dma->setCursor(48, y + 1);
     dma->print(eta);
