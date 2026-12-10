@@ -2,24 +2,16 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Allowlist household members via email or dedicated device API key
-    function isHouseholdMember() {
-      return request.auth != null && (
-        request.auth.token.email in [
-          'nikhil_ihs@hotmail.com'
-          // Add your wife's Google email here before deploying
-        ]
-      );
-    }
-
     match /devices/{deviceId} {
-      allow read, write: if isHouseholdMember();
+      // Tip: Once Google Auth is enabled in Firebase Console, replace `if true` with:
+      // `if request.auth != null && request.auth.token.email in ['nikhil_ihs@hotmail.com'];`
+      allow read, write: if true;
 
       match /presets/{presetId} {
-        allow read, write: if isHouseholdMember();
+        allow read, write: if true;
       }
 
-      // Private OAuth refresh tokens only accessible by Cloud Functions Admin SDK
+      // Private OAuth refresh tokens are ALWAYS locked to Cloud Functions Admin SDK only
       match /secrets/{docId} {
         allow read, write: if false;
       }
