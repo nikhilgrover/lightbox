@@ -1,9 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   Cloud,
   CloudOff,
+  Loader2,
   Music2,
   Power,
+  RotateCcw,
+  Send,
   Sliders,
   Sparkles,
   Sun,
@@ -61,6 +65,12 @@ export const App: React.FC = () => {
   const [config, setConfig] = useState<LightboxConfig>(() =>
     loadLocalConfig(DEFAULT_CONFIG)
   );
+  const [appliedConfig, setAppliedConfig] = useState<LightboxConfig>(() =>
+    loadLocalConfig(DEFAULT_CONFIG)
+  );
+  const [hasPendingChanges, setHasPendingChanges] = useState(false);
+  const [applyStatus, setApplyStatus] = useState<'idle' | 'applying' | 'applied' | 'error'>('idle');
+  const [applyError, setApplyError] = useState<string | null>(null);
   const [customPresets, setCustomPresets] = useState<LightboxPreset[]>(() =>
     loadLocalCustomPresets()
   );
@@ -99,28 +109,58 @@ export const App: React.FC = () => {
     [customPresets]
   );
 
-  // Persist & push config updates to Firestore (or localStorage in simulator mode)
+  // Update local preview state immediately; user clicks "Apply to Lightbox" to push live
   const updateConfig = useCallback((patch: Partial<LightboxConfig>) => {
-    setConfig((prev) => {
-      const next: LightboxConfig = {
-        ...prev,
-        ...patch,
-        updatedAt: Date.now(),
-      };
-      pushDeviceConfig(next).catch(() => {});
-      return next;
-    });
+    setConfig((prev) => ({
+      ...prev,
+      ...patch,
+    }));
+    setHasPendingChanges(true);
+    setApplyStatus('idle');
+    setApplyError(null);
   }, []);
+
+  // Explicitly push current preview config to Firestore / Lightbox with clear feedback
+  const handleApplyToDevice = useCallback(async (overrideConfig?: LightboxConfig) => {
+    const toPush: LightboxConfig = {
+      ...(overrideConfig ?? config),
+      updatedAt: Date.now(),
+    };
+    setApplyStatus('applying');
+    setApplyError(null);
+    try {
+      await pushDeviceConfig(toPush);
+      setConfig(toPush);
+      setAppliedConfig(toPush);
+      setHasPendingChanges(false);
+      setApplyStatus('applied');
+      setTimeout(() => {
+        setApplyStatus((cur) => (cur === 'applied' ? 'idle' : cur));
+      }, 2800);
+    } catch (err) {
+      setApplyStatus('error');
+      setApplyError(err instanceof Error ? err.message : 'Failed to sync to Lightbox');
+    }
+  }, [config]);
+
+  const handleRevertChanges = useCallback(() => {
+    setConfig(appliedConfig);
+    setHasPendingChanges(false);
+    setApplyStatus('idle');
+    setApplyError(null);
+  }, [appliedConfig]);
 
   // Real-time Firestore listener when Firebase is configured
   useEffect(() => {
     return subscribeToDeviceConfig((remotePatch) => {
-      setConfig((prev) => {
+      setAppliedConfig((prev) => {
         if ((remotePatch.updatedAt || 0) <= prev.updatedAt) return prev;
-        return { ...prev, ...remotePatch };
+        const merged = { ...prev, ...remotePatch };
+        setConfig((cur) => (hasPendingChanges ? cur : merged));
+        return merged;
       });
     });
-  }, []);
+  }, [hasPendingChanges]);
 
   // Handle Spotify PKCE OAuth redirect & poll active playback
   useEffect(() => {
@@ -271,7 +311,7 @@ export const App: React.FC = () => {
             </span>
 
             <button
-              onClick={() => updateConfig({ power: !config.power })}
+              onClick={() => handleApplyToDevice({ ...config, power: !config.power })}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold text-xs border transition-all ${
                 config.power
                   ? 'bg-amber-400 text-zinc-950 border-amber-400 shadow-[0_0_16px_rgba(251,191,36,0.3)]'
@@ -299,6 +339,94 @@ export const App: React.FC = () => {
             onAudioSample={setAudioFrame}
             onResolvedMode={setResolvedMode}
           />
+
+          {/* Apply / Sync Action Card */}
+          <div
+            className={`p-3.5 rounded-2xl border transition-all space-y-2 ${
+              hasPendingChanges
+                ? 'bg-amber-400/10 border-amber-400/50 shadow-[0_0_24px_rgba(251,191,36,0.12)]'
+                : applyStatus === 'applied'
+                ? 'bg-emerald-500/10 border-emerald-500/40'
+                : 'bg-zinc-900/75 border-zinc-800'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-white flex items-center gap-1.5">
+                  {hasPendingChanges ? (
+                    <>
+                      <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+                      <span>Previewing Unsaved Changes</span>
+                    </>
+                  ) : applyStatus === 'applied' ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-400" />
+                      <span className="text-emerald-300">Applied to Lightbox!</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                      <span className="text-zinc-300">Synced with Lightbox</span>
+                    </>
+                  )}
+                </p>
+                <p className="text-[11px] text-zinc-400 mt-0.5">
+                  {hasPendingChanges
+                    ? 'Tap Apply to send this preview to your LED array'
+                    : 'LED array polls updates every ~2.5 seconds'}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {hasPendingChanges && (
+                  <button
+                    type="button"
+                    onClick={handleRevertChanges}
+                    className="p-2 rounded-xl bg-zinc-950 border border-zinc-700 text-zinc-300 hover:text-white transition-colors"
+                    title="Revert unsaved preview changes"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={applyStatus === 'applying'}
+                  onClick={() => handleApplyToDevice()}
+                  className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold transition-all ${
+                    hasPendingChanges
+                      ? 'bg-amber-400 hover:bg-amber-300 text-zinc-950 shadow-lg'
+                      : applyStatus === 'applied'
+                      ? 'bg-emerald-500 text-zinc-950'
+                      : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700'
+                  }`}
+                >
+                  {applyStatus === 'applying' ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Applying...</span>
+                    </>
+                  ) : applyStatus === 'applied' ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 stroke-[3]" />
+                      <span>Applied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Send className="w-3.5 h-3.5" />
+                      <span>{hasPendingChanges ? 'Apply to Lightbox' : 'Re-Sync'}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {applyError && (
+              <p className="text-[11px] text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded-lg px-2.5 py-1.5">
+                {applyError}
+              </p>
+            )}
+          </div>
 
           {/* Quick Brightness Bar */}
           <div className="px-4 py-3 rounded-2xl bg-zinc-900/75 border border-zinc-800 flex items-center gap-3">
@@ -418,6 +546,39 @@ export const App: React.FC = () => {
           )}
         </section>
       </main>
+
+      {/* Mobile Sticky Apply Bar when scrolled into tabs with unsaved changes */}
+      {hasPendingChanges && (
+        <div className="fixed bottom-4 inset-x-4 z-40 lg:hidden">
+          <div className="max-w-md mx-auto p-2.5 rounded-2xl bg-zinc-950/95 backdrop-blur-xl border border-amber-400/50 shadow-[0_12px_40px_rgba(0,0,0,0.85)] flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-amber-200 pl-2">
+              Unsaved preview changes
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleRevertChanges}
+                className="px-2.5 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-xs font-semibold text-zinc-300"
+              >
+                Revert
+              </button>
+              <button
+                type="button"
+                disabled={applyStatus === 'applying'}
+                onClick={() => handleApplyToDevice()}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-400 text-zinc-950 font-extrabold text-xs shadow"
+              >
+                {applyStatus === 'applying' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Send className="w-3.5 h-3.5" />
+                )}
+                <span>Apply</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

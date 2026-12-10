@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 #include <ESP32-HUB75-MatrixPanel-I2S-DMA.h>
@@ -29,9 +30,15 @@ void syncFromFirebase() {
   if (WiFi.status() != WL_CONNECTED) return;
   if (runtimeCfg.syncUrl.length() < 10) return;
 
+  WiFiClientSecure client;
+  client.setInsecure(); // Skip root CA bundle maintenance for Firebase Hosting TLS
+
   HTTPClient http;
-  http.setTimeout(3500);
-  http.begin(runtimeCfg.syncUrl);
+  http.setTimeout(5000);
+  if (!http.begin(client, runtimeCfg.syncUrl)) {
+    Serial.println("[Lightbox] Sync begin() failed");
+    return;
+  }
   if (runtimeCfg.apiKey.length() > 0) {
     http.addHeader("x-device-key", runtimeCfg.apiKey);
   }
@@ -94,7 +101,13 @@ void syncFromFirebase() {
         gState.mtaRows[i].textColor = parseHexRgb(mta[i]["tc"] | "#000000");
       }
       xSemaphoreGive(stateMutex);
+      Serial.printf("[Lightbox] Sync OK (200) | mode=%s art=%s br=%u\n",
+                    gState.mode.c_str(), gState.artPattern.c_str(), gState.brightness);
+    } else if (err) {
+      Serial.printf("[Lightbox] JSON parse error: %s\n", err.c_str());
     }
+  } else {
+    Serial.printf("[Lightbox] Sync HTTP error: %d (%s)\n", code, http.errorToString(code).c_str());
   }
   http.end();
 }
@@ -178,7 +191,7 @@ void setup() {
                 WiFi.status(), WiFi.localIP().toString().c_str());
   configTzTime(runtimeCfg.posixTz.c_str(), "pool.ntp.org", "time.nist.gov");
 
-  xTaskCreatePinnedToCore(networkAndAudioTask, "NetAudio", 8192, nullptr, 1, nullptr, 0);
+  xTaskCreatePinnedToCore(networkAndAudioTask, "NetAudio", 16384, nullptr, 1, nullptr, 0);
 }
 
 // Core 1 Loop: Dedicated 60 FPS DMA HUB75 Render Loop
@@ -226,6 +239,14 @@ void loop() {
       LightboxShaders::renderAurora(dma_display, st, t);
     } else if (st.artPattern == "plasma") {
       LightboxShaders::renderPlasma(dma_display, st, t);
+    } else if (st.artPattern == "lava") {
+      LightboxShaders::renderLava(dma_display, st, t);
+    } else if (st.artPattern == "fireplace") {
+      LightboxShaders::renderFireplace(dma_display, st, t);
+    } else if (st.artPattern == "gradient") {
+      LightboxShaders::renderGradient(dma_display, st, t);
+    } else if (st.artPattern == "mosaic") {
+      LightboxShaders::renderMosaic(dma_display, st, t);
     } else {
       LightboxShaders::renderWaves(dma_display, st, t);
     }

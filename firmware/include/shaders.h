@@ -61,6 +61,93 @@ inline void renderPlasma(MatrixPanel_I2S_DMA* dma, const LightboxState& st, floa
   }
 }
 
+inline void renderLava(MatrixPanel_I2S_DMA* dma, const LightboxState& st, float t) {
+  float s = max(0.45f, st.scale);
+  float bx[4] = {
+    32.0f + sinf(t * 0.6f) * 16.0f,
+    32.0f + cosf(t * 0.5f + 1.2f) * 18.0f,
+    32.0f + sinf(t * 0.8f + 2.5f) * 14.0f,
+    32.0f + cosf(t * 0.4f + 4.0f) * 17.0f
+  };
+  float by[4] = {
+    32.0f + cosf(t * 0.45f) * 18.0f,
+    32.0f + sinf(t * 0.7f) * 16.0f,
+    32.0f + cosf(t * 0.55f + 1.0f) * 20.0f,
+    32.0f + sinf(t * 0.65f + 2.0f) * 14.0f
+  };
+  float br2[4] = {144.0f * s * s, 121.0f * s * s, 100.0f * s * s, 169.0f * s * s};
+
+  for (int y = 0; y < 64; y++) {
+    for (int x = 0; x < 64; x++) {
+      float field = 0.0f;
+      for (int i = 0; i < 4; i++) {
+        float dx = x - bx[i];
+        float dy = y - by[i];
+        field += br2[i] / (dx * dx + dy * dy + 16.0f);
+      }
+      float v = min(1.0f, powf(field * 0.48f, 1.35f));
+      Rgb8 c = samplePalette3(st.palette, v);
+      float k = 0.25f + v * 0.85f;
+      dma->drawPixelRGB888(x, y, min(255.0f, c.r * k), min(255.0f, c.g * k), min(255.0f, c.b * k));
+    }
+  }
+}
+
+inline void renderFireplace(MatrixPanel_I2S_DMA* dma, const LightboxState& st, float t) {
+  static float heat[64 * 64] = {0};
+  for (int x = 0; x < 64; x++) {
+    float flick = 0.65f + 0.35f * sinf(t * 7.5f + x * 0.45f) * cosf(t * 4.2f - x * 0.23f)
+      + ((esp_random() % 100) / 300.0f - 0.16f);
+    heat[63 * 64 + x] = constrain(flick, 0.25f, 1.0f);
+  }
+  for (int y = 0; y < 63; y++) {
+    for (int x = 0; x < 64; x++) {
+      float l = heat[(y + 1) * 64 + ((x + 63) & 63)];
+      float m = heat[(y + 1) * 64 + x];
+      float r = heat[(y + 1) * 64 + ((x + 1) & 63)];
+      float b = heat[min(63, y + 2) * 64 + x];
+      float cool = 0.017f + (1.0f - y / 64.0f) * 0.014f;
+      float next = max(0.0f, (l + m * 2.0f + r + b) * 0.2f - cool);
+      heat[y * 64 + x] = next;
+      Rgb8 c = samplePalette3(st.palette, next);
+      float k = min(1.0f, next * 1.45f);
+      dma->drawPixelRGB888(x, y, c.r * k, c.g * k, c.b * k);
+    }
+  }
+}
+
+inline void renderGradient(MatrixPanel_I2S_DMA* dma, const LightboxState& st, float t) {
+  float breathe = 0.5f + 0.5f * sinf(t * 0.9f);
+  float ca = cosf(t * 0.22f);
+  float sa = sinf(t * 0.22f);
+  for (int y = 0; y < 64; y++) {
+    float ny = (y - 32.0f) / 32.0f;
+    for (int x = 0; x < 64; x++) {
+      float nx = (x - 32.0f) / 32.0f;
+      float proj = (nx * ca + ny * sa) * 0.5f + 0.5f;
+      float rad = 1.0f - min(1.0f, hypotf(nx, ny) * 0.85f);
+      float v = constrain(proj * 0.72f + rad * (0.2f + breathe * 0.22f), 0.0f, 1.0f);
+      Rgb8 c = samplePalette3(st.palette, v);
+      dma->drawPixelRGB888(x, y, c.r, c.g, c.b);
+    }
+  }
+}
+
+inline void renderMosaic(MatrixPanel_I2S_DMA* dma, const LightboxState& st, float t) {
+  int cell = max(4, static_cast<int>(roundf(8.0f / max(0.4f, st.scale))));
+  for (int y = 0; y < 64; y++) {
+    int cy = y / cell;
+    for (int x = 0; x < 64; x++) {
+      int cx = x / cell;
+      bool edge = (x % cell == 0 || y % cell == 0);
+      float wave = sinf(cx * 0.9f + cy * 0.7f + t * 1.1f) * 0.5f + 0.5f;
+      Rgb8 c = samplePalette3(st.palette, wave);
+      float k = edge ? 0.35f : 0.92f;
+      dma->drawPixelRGB888(x, y, c.r * k, c.g * k, c.b * k);
+    }
+  }
+}
+
 inline void renderAudioSpectrum(MatrixPanel_I2S_DMA* dma, const LightboxState& st, const AudioState& audio) {
   static float peakHold[16] = {0};
   dma->fillScreenRGB888(st.palette[0].r / 5, st.palette[0].g / 5, st.palette[0].b / 5);
