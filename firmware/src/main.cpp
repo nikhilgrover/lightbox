@@ -128,6 +128,8 @@ void networkAndAudioTask(void*) {
 
 void setup() {
   Serial.begin(115200);
+  delay(400);
+  Serial.println("\n[Lightbox] Booting Waveshare ESP32-S3-N32R16...");
   stateMutex = xSemaphoreCreateMutex();
 
   // Initialize 64x64 HUB75 DMA Panel
@@ -143,21 +145,37 @@ void setup() {
   mxconfig.clkphase = false;
 
   dma_display = new MatrixPanel_I2S_DMA(mxconfig);
-  dma_display->begin();
+  if (!dma_display->begin()) {
+    Serial.println("[Lightbox] ERROR: HUB75 DMA begin() failed!");
+  } else {
+    Serial.println("[Lightbox] HUB75 64x64 DMA initialized!");
+  }
   dma_display->setBrightness8(110);
-  dma_display->clearScreen();
 
+  // Immediate boot splash (both buffers) so panel lights up within 0.5s of power-on
+  LightboxShaders::renderWaves(dma_display, gState, 0.0f);
+  dma_display->flipDMABuffer();
+  LightboxShaders::renderWaves(dma_display, gState, 0.2f);
+  dma_display->flipDMABuffer();
+
+  Serial.println("[Lightbox] Initializing I2S audio...");
   audioDsp.begin();
 
   // Load saved NVS config (sync URL, API key, timezone) & connect via plug-and-play portal
+  Serial.println("[Lightbox] Starting Wi-Fi / Captive Portal...");
   wifiPortal.loadConfig(runtimeCfg, DEVICE_SYNC_URL, DEVICE_API_KEY, POSIX_TZ);
   wifiPortal.begin(runtimeCfg, WIFI_SSID, WIFI_PASSWORD, []() {
+    Serial.println("[Lightbox] Entered Captive Portal: Lightbox-Setup (192.168.4.1)");
     if (dma_display) {
+      LightboxShaders::renderSetupPortal(dma_display);
+      dma_display->flipDMABuffer();
       LightboxShaders::renderSetupPortal(dma_display);
       dma_display->flipDMABuffer();
     }
   });
 
+  Serial.printf("[Lightbox] Wi-Fi done (status=%d, IP=%s). Launching 60 FPS loop!\n",
+                WiFi.status(), WiFi.localIP().toString().c_str());
   configTzTime(runtimeCfg.posixTz.c_str(), "pool.ntp.org", "time.nist.gov");
 
   xTaskCreatePinnedToCore(networkAndAudioTask, "NetAudio", 8192, nullptr, 1, nullptr, 0);
