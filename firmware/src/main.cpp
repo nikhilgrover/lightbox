@@ -61,6 +61,12 @@ void syncFromFirebase() {
         gState.scale = cfg["scale"] | 1.0f;
         gState.audioSensitivity = cfg["audioSensitivity"] | 1.15f;
         gState.useAlbumPalette = cfg["useAlbumPalette"] | true;
+        JsonObject sched = cfg["schedule"];
+        if (!sched.isNull() && !sched["autoMusicOnSpotify"].isNull()) {
+          gState.autoMusicOnSpotify = sched["autoMusicOnSpotify"] | true;
+        } else {
+          gState.autoMusicOnSpotify = cfg["autoMusicOnSpotify"] | true;
+        }
 
         JsonArray pal = cfg["palette"];
         if (pal.size() == 3) {
@@ -87,6 +93,18 @@ void syncFromFirebase() {
         gState.spotifyPlaying = sp["isPlaying"] | false;
         gState.spotifyTitle = String((const char*)(sp["title"] | ""));
         gState.spotifyArtist = String((const char*)(sp["artist"] | ""));
+        JsonArray spPal = sp["palette"];
+        if (spPal.size() == 3) {
+          gState.spotifyPalette[0] = parseHexRgb(spPal[0], gState.palette[0]);
+          gState.spotifyPalette[1] = parseHexRgb(spPal[1], gState.palette[1]);
+          gState.spotifyPalette[2] = parseHexRgb(spPal[2], gState.palette[2]);
+          gState.hasSpotifyPalette = true;
+        } else {
+          gState.hasSpotifyPalette = false;
+        }
+      } else {
+        gState.spotifyPlaying = false;
+        gState.hasSpotifyPalette = false;
       }
 
       JsonArray mta = doc["mta"];
@@ -101,8 +119,9 @@ void syncFromFirebase() {
         gState.mtaRows[i].textColor = parseHexRgb(mta[i]["tc"] | "#000000");
       }
       xSemaphoreGive(stateMutex);
-      Serial.printf("[Lightbox] Sync OK (200) | mode=%s art=%s br=%u\n",
-                    gState.mode.c_str(), gState.artPattern.c_str(), gState.brightness);
+      Serial.printf("[Lightbox] Sync OK (200) | mode=%s art=%s br=%u rms=%.4f sp=%d\n",
+                    gState.mode.c_str(), gState.artPattern.c_str(), gState.brightness,
+                    gAudio.rms, gState.spotifyPlaying ? 1 : 0);
     } else if (err) {
       Serial.printf("[Lightbox] JSON parse error: %s\n", err.c_str());
     }
@@ -116,15 +135,30 @@ void syncFromFirebase() {
 void networkAndAudioTask(void*) {
   unsigned long lastSyncMs = 0;
   unsigned long lastReconnectMs = 0;
+  unsigned long lastAudioLogMs = 0;
+  AudioState localAudio = {};
   for (;;) {
     wifiPortal.checkResetButton();
 
     float sens = 1.15f;
+    bool logAudio = false;
     if (xSemaphoreTake(stateMutex, 5)) {
       sens = gState.audioSensitivity;
+      logAudio = (gState.mode == "music" || gState.mode == "smart_auto");
       xSemaphoreGive(stateMutex);
     }
-    audioDsp.sample(gAudio, sens);
+
+    audioDsp.sample(localAudio, sens);
+    if (xSemaphoreTake(stateMutex, 5)) {
+      gAudio = localAudio;
+      xSemaphoreGive(stateMutex);
+    }
+
+    if (logAudio && millis() - lastAudioLogMs >= 3000) {
+      lastAudioLogMs = millis();
+      Serial.printf("[Audio] rms=%.4f bass=%.2f mid=%.2f treb=%.2f beat=%.2f\n",
+                    localAudio.rms, localAudio.bass, localAudio.mid, localAudio.treble, localAudio.beatDecay);
+    }
 
     if (WiFi.status() == WL_CONNECTED) {
       if (millis() - lastSyncMs >= 2500) {
@@ -218,13 +252,26 @@ void loop() {
   String activeMode = st.mode;
   if (activeMode == "smart_auto") {
     activeMode = (st.autoMusicOnSpotify && st.spotifyPlaying) ? "music" : "art";
+  } else if (activeMode == "art" && st.autoMusicOnSpotify && st.spotifyPlaying) {
+    activeMode = "music";
   }
 
   float t = (millis() / 1000.0f) * st.speed;
 
   if (activeMode == "music") {
+    if (st.useAlbumPalette && st.spotifyPlaying && st.hasSpotifyPalette) {
+      st.palette[0] = st.spotifyPalette[0];
+      st.palette[1] = st.spotifyPalette[1];
+      st.palette[2] = st.spotifyPalette[2];
+    }
     if (st.musicStyle == "spectrum") {
       LightboxShaders::renderAudioSpectrum(dma_display, st, au);
+    } else if (st.musicStyle == "radial") {
+      LightboxShaders::renderRadialPulse(dma_display, st, au, t);
+    } else if (st.musicStyle == "beat_aurora") {
+      LightboxShaders::renderBeatAurora(dma_display, st, au, t);
+    } else if (st.musicStyle == "album_eq") {
+      LightboxShaders::renderAlbumEq(dma_display, st, au, t);
     } else {
       LightboxShaders::renderAudioWaves(dma_display, st, au, t);
     }

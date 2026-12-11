@@ -196,6 +196,106 @@ inline void renderAudioWaves(MatrixPanel_I2S_DMA* dma, const LightboxState& st, 
   }
 }
 
+inline void renderRadialPulse(MatrixPanel_I2S_DMA* dma, const LightboxState& st, const AudioState& audio, float t) {
+  float s = max(0.35f, st.scale);
+  float pulse = 0.35f + audio.bass * 1.15f + audio.beatDecay * 0.55f;
+  for (int y = 0; y < 64; y++) {
+    float dy = (y - 31.5f) / 32.0f;
+    for (int x = 0; x < 64; x++) {
+      float dx = (x - 31.5f) / 32.0f;
+      float r = hypotf(dx, dy);
+      float ang = atan2f(dy, dx);
+      int band = static_cast<int>(((ang + 3.14159f) / 6.28318f) * 16.0f) & 15;
+      float bandBoost = audio.bands[band] * 0.28f;
+      float ring = sinf((r * 13.0f * s) - t * (3.2f + audio.energy * 3.0f) - audio.bass * 4.0f) * 0.5f + 0.5f;
+      float core = expf(-r * (2.6f - min(1.5f, audio.beatDecay * 1.1f)));
+      float v = constrain(ring * (0.45f + bandBoost + audio.mid * 0.4f) + core * pulse * 0.65f, 0.0f, 1.0f);
+      Rgb8 c = samplePalette3(st.palette, constrain(r * 0.75f + audio.treble * 0.25f, 0.0f, 1.0f));
+      float k = 0.14f + v * 0.96f;
+      dma->drawPixelRGB888(x, y, min(255.0f, c.r * k), min(255.0f, c.g * k), min(255.0f, c.b * k));
+    }
+  }
+}
+
+inline void renderBeatAurora(MatrixPanel_I2S_DMA* dma, const LightboxState& st, const AudioState& audio, float t) {
+  float s = max(0.35f, st.scale);
+  float boostAmt = 0.45f + audio.energy * 0.95f + audio.beatDecay * 0.55f;
+  for (int x = 0; x < 64; x++) {
+    int bandIdx = min(15, (x * 16) / 64);
+    float bandE = audio.bands[bandIdx];
+    float nx = (x / 64.0f) * s;
+    for (int y = 0; y < 64; y++) {
+      float ny = y / 64.0f;
+      float curtain = sinf(nx * 5.6f + t * (1.1f + audio.bass * 1.2f) + sinf(ny * 2.8f - t * 0.7f) * (1.2f + audio.mid)) * 0.5f + 0.5f;
+      float center = 0.46f - bandE * 0.24f - audio.bass * 0.10f;
+      float d = (ny - center + curtain * 0.14f) * (2.6f - min(1.0f, audio.beatDecay * 0.6f));
+      float env = expf(-(d * d));
+      float intensity = (curtain * 0.6f + bandE * 0.55f) * env * boostAmt;
+      Rgb8 c = samplePalette3(st.palette, constrain(0.18f + intensity * 0.82f + audio.treble * 0.15f, 0.0f, 1.0f));
+      float k = 0.14f + min(1.1f, intensity);
+      dma->drawPixelRGB888(x, y, min(255.0f, c.r * k), min(255.0f, c.g * k), min(255.0f, c.b * k));
+    }
+  }
+}
+
+inline void renderAlbumEq(MatrixPanel_I2S_DMA* dma, const LightboxState& st, const AudioState& audio, float t) {
+  static float peakHold[16] = {0};
+
+  // Top 28px: Smooth album-palette aura + live track/artist marquee
+  for (int y = 0; y < 28; y++) {
+    float ny = y / 28.0f;
+    for (int x = 0; x < 64; x++) {
+      float nx = x / 64.0f;
+      float shimmer = sinf(nx * 5.0f + t * 1.2f + ny * 2.0f) * 0.12f;
+      Rgb8 c = samplePalette3(st.palette, constrain(nx * 0.65f + ny * 0.35f + shimmer, 0.0f, 1.0f));
+      float k = 0.28f + audio.beatDecay * 0.18f;
+      dma->drawPixelRGB888(x, y, c.r * k, c.g * k, c.b * k);
+    }
+  }
+
+  // Bottom 36px: Dark stage for crisp 16-band EQ bars
+  dma->fillRect(0, 28, 64, 36, dma->color565(st.palette[0].r / 7, st.palette[0].g / 7, st.palette[0].b / 7));
+  dma->drawFastHLine(0, 28, 64, dma->color565(st.palette[1].r / 2, st.palette[1].g / 2, st.palette[1].b / 2));
+
+  // Scrolling Spotify track title & artist (or live mic indicator when no Spotify track)
+  String line1 = st.spotifyTitle.length() > 0 ? st.spotifyTitle : String("LIVE MUSIC");
+  String line2 = st.spotifyArtist.length() > 0 ? st.spotifyArtist : String("ROOM AUDIO FFT");
+  line1.toUpperCase();
+  line2.toUpperCase();
+
+  dma->setTextWrap(false);
+  dma->setTextSize(1);
+
+  auto drawMarquee = [&](const String& txt, int y, Rgb8 col, float speedPx) {
+    int w = txt.length() * 6;
+    int x = (w <= 60) ? (64 - w) / 2 : (64 - static_cast<int>(fmodf(t * speedPx, static_cast<float>(w + 68))));
+    dma->setTextColor(dma->color565(0, 0, 0));
+    dma->setCursor(x + 1, y + 1);
+    dma->print(txt);
+    dma->setTextColor(dma->color565(col.r, col.g, col.b));
+    dma->setCursor(x, y);
+    dma->print(txt);
+  };
+
+  drawMarquee(line1, 5, {255, 255, 255}, 18.0f);
+  drawMarquee(line2, 16, st.palette[2], 14.0f);
+
+  // Bottom 16-band live EQ with peak hold
+  for (int b = 0; b < 16; b++) {
+    int barH = static_cast<int>(constrain(audio.bands[b], 0.0f, 1.0f) * 32.0f);
+    if (barH >= peakHold[b]) peakHold[b] = barH;
+    else peakHold[b] = max(0.0f, peakHold[b] - 0.35f);
+
+    int x0 = b * 4;
+    for (int h = 0; h < barH; h++) {
+      Rgb8 c = samplePalette3(st.palette, 0.2f + (h / 32.0f) * 0.8f);
+      dma->drawFastHLine(x0, 62 - h, 3, dma->color565(c.r, c.g, c.b));
+    }
+    int py = max(30, static_cast<int>(62 - peakHold[b]));
+    dma->drawFastHLine(x0, py, 3, dma->color565(255, 255, 255));
+  }
+}
+
 inline void renderClock(MatrixPanel_I2S_DMA* dma, const LightboxState& st, float t) {
   renderWaves(dma, st, t * 0.55f);
   // Subtle dark tint behind clock text for crisp readability

@@ -11,8 +11,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import {
-  clearSpotifyToken,
-  getStoredSpotifyToken,
+  disconnectSpotifyAccount,
   isSpotifyConfigured,
   startSpotifyLogin,
 } from '../services/spotifyService';
@@ -22,6 +21,8 @@ interface MusicPanelProps {
   audioFrame: AudioFrame;
   audioMode: 'off' | 'mic' | 'demo_beat';
   spotify: SpotifyTrackState | null;
+  spotifyConnected: boolean;
+  onSpotifyDisconnected: () => void;
   micError: string | null;
   onUpdateConfig: (patch: Partial<LightboxConfig>) => void;
   onStartMic: () => void;
@@ -43,6 +44,8 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({
   audioFrame,
   audioMode,
   spotify,
+  spotifyConnected,
+  onSpotifyDisconnected,
   micError,
   onUpdateConfig,
   onStartMic,
@@ -50,12 +53,16 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({
   onNextDemoTrack,
   onToggleDemoPlay,
 }) => {
-  const hasLiveSpotify = Boolean(getStoredSpotifyToken());
   const spotifyReady = isSpotifyConfigured();
+
+  const handleDisconnect = async () => {
+    await disconnectSpotifyAccount();
+    onSpotifyDisconnected();
+  };
 
   return (
     <div className="space-y-4">
-      {/* Spotify / Echo Dot Playback Card */}
+      {/* Speaker-Agnostic Spotify Sync Card */}
       <div className="p-4 rounded-2xl bg-zinc-900/80 border border-zinc-800 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -63,16 +70,20 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({
               <Music2 className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-xs font-bold text-white">Spotify Connect (Echo Dot / Phone)</h3>
+              <h3 className="text-xs font-bold text-white">Spotify Sync (Any Speaker / Device)</h3>
               <p className="text-[11px] text-zinc-400">
-                {spotify ? `${spotify.deviceName} • ${spotify.source === 'spotify_live' ? 'Live API' : 'Demo Track'}` : 'Not playing'}
+                {spotifyConnected
+                  ? spotify?.isPlaying
+                    ? `Playing on ${spotify.deviceName} • Live`
+                    : 'Connected • Waiting for music to play'
+                  : 'Reacts to room audio automatically • Link Spotify for album colors'}
               </p>
             </div>
           </div>
 
-          {hasLiveSpotify ? (
+          {spotifyConnected ? (
             <button
-              onClick={() => clearSpotifyToken()}
+              onClick={handleDisconnect}
               className="px-2.5 py-1 rounded-lg bg-zinc-800 text-zinc-300 hover:text-white text-[11px] font-semibold"
             >
               Disconnect
@@ -133,7 +144,7 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({
           </div>
         )}
 
-        {/* Album Art Auto-Palette Toggle */}
+        {/* Album Art Auto-Palette & Smart Auto Toggles */}
         <label className="flex items-center justify-between pt-1 cursor-pointer">
           <div className="flex items-center gap-2">
             <Sparkles className="w-3.5 h-3.5 text-amber-400" />
@@ -146,15 +157,35 @@ export const MusicPanel: React.FC<MusicPanelProps> = ({
             className="w-4 h-4 accent-amber-400 rounded"
           />
         </label>
+
+        <label className="flex items-center justify-between cursor-pointer">
+          <div className="flex items-center gap-2">
+            <Radio className="w-3.5 h-3.5 text-emerald-400" />
+            <span className="text-xs text-zinc-300">Auto-switch to Music Mode when Spotify plays</span>
+          </div>
+          <input
+            type="checkbox"
+            checked={config.schedule.autoMusicOnSpotify}
+            onChange={(e) =>
+              onUpdateConfig({
+                schedule: {
+                  ...config.schedule,
+                  autoMusicOnSpotify: e.target.checked,
+                },
+              })
+            }
+            className="w-4 h-4 accent-emerald-400 rounded"
+          />
+        </label>
       </div>
 
-      {/* Live Audio FFT Source (Test with your room Echo Dot right now!) */}
+      {/* Live Room Audio FFT (Works with Any Speaker!) */}
       <div className="p-4 rounded-2xl bg-zinc-900/80 border border-zinc-800 space-y-3">
         <div className="flex items-center justify-between">
           <div>
-            <h3 className="text-xs font-bold text-white">Room Audio FFT (Echo Dot Reactivity)</h3>
+            <h3 className="text-xs font-bold text-white">Room Audio FFT (Works with Any Speaker)</h3>
             <p className="text-[11px] text-zinc-400">
-              Test right now with your laptop/phone mic while Echo Dot plays
+              Hardware uses built-in dual mics • Preview below with your browser mic or demo beat
             </p>
           </div>
         </div>

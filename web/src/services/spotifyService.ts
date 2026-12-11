@@ -14,8 +14,18 @@ function getClientId(): string {
   return import.meta.env.VITE_SPOTIFY_CLIENT_ID || '';
 }
 
+function getDeviceId(): string {
+  return import.meta.env.VITE_LIGHTBOX_DEVICE_ID || 'living-room-lightbox';
+}
+
 function getRedirectUri(): string {
   return import.meta.env.VITE_SPOTIFY_REDIRECT_URI || `${window.location.origin}/`;
+}
+
+function isProdHosting(): boolean {
+  return (
+    window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1'
+  );
 }
 
 function base64UrlEncode(buffer: ArrayBuffer): string {
@@ -45,9 +55,22 @@ export function clearSpotifyToken(): void {
   localStorage.removeItem(TOKEN_STORAGE_KEY);
 }
 
+export async function disconnectSpotifyAccount(): Promise<void> {
+  clearSpotifyToken();
+  if (isProdHosting()) {
+    try {
+      await fetch(`/api/spotify/exchange?deviceId=${encodeURIComponent(getDeviceId())}`, {
+        method: 'DELETE',
+      });
+    } catch {
+      // Ignore network error during disconnect
+    }
+  }
+}
+
 /**
- * Start Spotify OAuth 2.0 PKCE flow (works directly from Firebase Hosting with no client secret).
- * Grants read access to active Echo Dot / Phone / Laptop playback state.
+ * Start Spotify OAuth 2.0 PKCE flow (speaker-agnostic: works with phone, laptop,
+ * smart speaker, TV, or any Spotify Connect device).
  */
 export async function startSpotifyLogin(): Promise<void> {
   const clientId = getClientId();
@@ -85,14 +108,11 @@ export async function handleSpotifyCallbackIfPresent(): Promise<boolean> {
   if (!clientId || !verifier) return false;
 
   const redirectUri = getRedirectUri();
-  const deviceId = import.meta.env.VITE_LIGHTBOX_DEVICE_ID || 'living-room-lightbox';
+  const deviceId = getDeviceId();
 
-  // Prefer server-side exchange when deployed on Firebase Hosting so the refresh token
-  // is stored securely in Firestore for standalone ESP32-S3 Echo Dot sync.
-  const isProdHosting =
-    window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1';
-
-  if (isProdHosting) {
+  // Prefer server-side exchange on Firebase Hosting so the refresh token is stored
+  // securely in Firestore for standalone ESP32-S3 sync even when the web app is closed.
+  if (isProdHosting()) {
     try {
       const serverRes = await fetch('/api/spotify/exchange', {
         method: 'POST',
@@ -105,7 +125,7 @@ export async function handleSpotifyCallbackIfPresent(): Promise<boolean> {
         return true;
       }
     } catch {
-      // Fall back to direct browser PKCE exchange for local simulator testing
+      // Fall back to direct browser PKCE exchange for local testing
     }
   }
 
@@ -132,35 +152,98 @@ export async function handleSpotifyCallbackIfPresent(): Promise<boolean> {
     };
     localStorage.setItem(TOKEN_STORAGE_KEY, JSON.stringify(token));
     localStorage.removeItem(VERIFIER_STORAGE_KEY);
-    // Clean ?code=... from URL
     window.history.replaceState({}, document.title, window.location.pathname);
     return true;
   }
   return false;
 }
 
-export async function fetchSpotifyCurrentlyPlaying(): Promise<{
+export interface SpotifyPollResult {
+  connected: boolean;
   track: SpotifyTrackState | null;
   pixels64: Uint8ClampedArray | null;
-} | null> {
+}
+
+export async function fetchSpotifyCurrentlyPlaying(): Promise<SpotifyPollResult | null> {
+  // 1. On Firebase Hosting, poll server-side status so all household devices share the link
+  if (isProdHosting()) {
+    try {
+      const res = await fetch(
+        `/api/spotify/exchange?deviceId=${encodeURIComponent(getDeviceId())}`
+      );
+      if (res.ok) {
+        const json = (await res.json()) as {
+          configured?: boolean;
+          connected?: boolean;
+          track?: {
+            isPlaying: boolean;
+            trackId: string;
+            title: string;
+            artist: string;
+            album?: string;
+            deviceName?: string;
+            albumArtUrl?: string;
+            palette?: [string, string, string];
+          } | null;
+        };
+        if (!json.connected) {
+          return { connected: false, track: null, pixels64: null };
+        }
+        const t = json.track;
+        if (!t || !t.title) {
+          return { connected: true, track: null, pixels64: null };
+        }
+        let pixels64: Uint8ClampedArray | null = null;
+        let extractedPalette = t.palette;
+        if (t.albumArtUrl) {
+          const extracted = await extractPaletteFromImage(t.albumArtUrl).catch(() => null);
+          if (extracted) {
+            pixels64 = extracted.pixels64;
+            if (!extractedPalette) extractedPalette = extracted.palette;
+          }
+        }
+        return {
+          connected: true,
+          track: {
+            isPlaying: Boolean(t.isPlaying),
+            trackId: t.trackId,
+            title: t.title,
+            artist: t.artist,
+            album: t.album || '',
+            deviceName: t.deviceName || 'Spotify',
+            albumArtUrl: t.albumArtUrl,
+            extractedPalette,
+            progressMs: 0,
+            durationMs: 1,
+            source: 'spotify_live',
+          },
+          pixels64,
+        };
+      }
+    } catch {
+      // Fall through to local token check
+    }
+  }
+
+  // 2. Local dev fallback using browser PKCE token
   const token = getStoredSpotifyToken();
-  if (!token) return null;
+  if (!token) return { connected: false, track: null, pixels64: null };
 
   const res = await fetch('https://api.spotify.com/v1/me/player', {
     headers: { Authorization: `Bearer ${token.accessToken}` },
   });
 
   if (res.status === 204) {
-    return { track: null, pixels64: null };
+    return { connected: true, track: null, pixels64: null };
   }
   if (!res.ok) {
     if (res.status === 401) clearSpotifyToken();
-    return null;
+    return { connected: false, track: null, pixels64: null };
   }
 
   const data = await res.json();
   const item = data.item;
-  if (!item) return { track: null, pixels64: null };
+  if (!item) return { connected: true, track: null, pixels64: null };
 
   const albumArtUrl: string | undefined =
     item.album?.images?.[item.album.images.length - 1]?.url || item.album?.images?.[0]?.url;
@@ -176,13 +259,14 @@ export async function fetchSpotifyCurrentlyPlaying(): Promise<{
   }
 
   return {
+    connected: true,
     track: {
       isPlaying: Boolean(data.is_playing),
       trackId: item.id,
       title: item.name,
       artist: (item.artists || []).map((a: { name: string }) => a.name).join(', '),
       album: item.album?.name || '',
-      deviceName: data.device?.name || 'Spotify Connect',
+      deviceName: data.device?.name || 'Spotify',
       albumArtUrl,
       extractedPalette,
       progressMs: data.progress_ms || 0,

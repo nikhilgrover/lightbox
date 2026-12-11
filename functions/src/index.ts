@@ -1,7 +1,13 @@
 import * as admin from 'firebase-admin';
 import { onRequest } from 'firebase-functions/v2/https';
 import { getCompactMtaArrivals } from './mta';
-import { exchangeSpotifyCode, getSpotifyPlayback } from './spotify';
+import {
+  disconnectSpotify,
+  exchangeSpotifyCode,
+  getSpotifyPlayback,
+  isSpotifyLinked,
+  isSpotifyServerConfigured,
+} from './spotify';
 import { interpretVoiceTranscript } from './voice';
 
 admin.initializeApp();
@@ -82,23 +88,40 @@ export const mtaArrivals = onRequest({ cors: true }, async (req, res) => {
 });
 
 /**
- * Exchanges a Spotify OAuth PKCE / Auth Code and stores the refresh token securely in
- * Firestore (`devices/{id}/secrets/spotify`, readable only by Cloud Functions) so the
- * standalone ESP32-S3 stays synced to Echo Dot playback even when the PWA is closed.
+ * Speaker-agnostic Spotify OAuth & status endpoint for Lightbox:
+ * - GET: returns whether Spotify is linked + live currently playing track (no secrets exposed)
+ * - POST: exchanges Spotify OAuth PKCE code and stores refresh token securely in Firestore
+ * - DELETE: unlinks Spotify from this Lightbox
  */
 export const spotifyExchange = onRequest({ cors: true }, async (req, res) => {
   try {
+    const deviceId = String(
+      req.query.deviceId || (req.body as { deviceId?: string })?.deviceId || 'living-room-lightbox'
+    );
+
+    if (req.method === 'GET') {
+      const configured = isSpotifyServerConfigured();
+      const connected = configured ? await isSpotifyLinked(deviceId) : false;
+      const track = connected ? await getSpotifyPlayback(deviceId).catch(() => null) : null;
+      res.json({ configured, connected, track });
+      return;
+    }
+
+    if (req.method === 'DELETE') {
+      await disconnectSpotify(deviceId);
+      res.json({ ok: true, connected: false });
+      return;
+    }
+
     if (req.method !== 'POST') {
       res.status(405).json({ error: 'Method not allowed' });
       return;
     }
     const {
-      deviceId = 'living-room-lightbox',
       code,
       redirectUri,
       codeVerifier,
     } = (req.body || {}) as {
-      deviceId?: string;
       code?: string;
       redirectUri?: string;
       codeVerifier?: string;
@@ -114,7 +137,7 @@ export const spotifyExchange = onRequest({ cors: true }, async (req, res) => {
       res.status(400).json(result);
       return;
     }
-    res.json({ ok: true });
+    res.json({ ok: true, connected: true });
   } catch (err) {
     res.status(500).json({ error: String(err) });
   }

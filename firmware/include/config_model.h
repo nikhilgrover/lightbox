@@ -22,6 +22,7 @@ struct AudioState {
   float treble;
   float energy;
   float beatDecay;
+  float rms;
 };
 
 struct LightboxState {
@@ -49,6 +50,12 @@ struct LightboxState {
   bool spotifyPlaying = false;
   String spotifyTitle = "";
   String spotifyArtist = "";
+  bool hasSpotifyPalette = false;
+  Rgb8 spotifyPalette[3] = {
+    {3, 37, 108},
+    {6, 182, 212},
+    {165, 243, 252}
+  };
 
   // Custom static/scrolling text sign synced from Firebase PWA
   String textMessage = "WELCOME HOME";

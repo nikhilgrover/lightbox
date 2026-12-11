@@ -84,9 +84,10 @@ export const App: React.FC = () => {
   const [audioFrame, setAudioFrame] = useState<AudioFrame>(EMPTY_AUDIO);
   const [micError, setMicError] = useState<string | null>(null);
 
-  // Spotify state (live API if linked, otherwise Echo Dot demo tracks)
+  // Spotify state (live API if linked on Lightbox, otherwise demo tracks for simulator)
   const [demoTrackIdx, setDemoTrackIdx] = useState(0);
   const [demoPlaying, setDemoPlaying] = useState(true);
+  const [spotifyConnected, setSpotifyConnected] = useState(false);
   const [liveSpotify, setLiveSpotify] = useState<SpotifyTrackState | null>(null);
   const [albumPixels64, setAlbumPixels64] = useState<Uint8ClampedArray | null>(null);
 
@@ -99,10 +100,10 @@ export const App: React.FC = () => {
   const firebaseLive = isFirebaseConfigured();
 
   const effectiveSpotify: SpotifyTrackState | null = useMemo(() => {
-    if (liveSpotify) return liveSpotify;
+    if (spotifyConnected) return liveSpotify;
     const demo = DEMO_SPOTIFY_TRACKS[demoTrackIdx % DEMO_SPOTIFY_TRACKS.length];
     return { ...demo, isPlaying: demoPlaying };
-  }, [liveSpotify, demoTrackIdx, demoPlaying]);
+  }, [spotifyConnected, liveSpotify, demoTrackIdx, demoPlaying]);
 
   const allPresets = useMemo(
     () => [...BUILT_IN_PRESETS, ...customPresets],
@@ -164,17 +165,22 @@ export const App: React.FC = () => {
 
   // Handle Spotify PKCE OAuth redirect & poll active playback
   useEffect(() => {
-    handleSpotifyCallbackIfPresent().catch(() => {});
-
     let cancelled = false;
     const poll = async () => {
       const result = await fetchSpotifyCurrentlyPlaying();
       if (!cancelled && result) {
+        setSpotifyConnected(result.connected);
         setLiveSpotify(result.track);
         setAlbumPixels64(result.pixels64);
       }
     };
-    poll();
+
+    handleSpotifyCallbackIfPresent()
+      .catch(() => false)
+      .finally(() => {
+        if (!cancelled) poll();
+      });
+
     const id = setInterval(poll, 3500);
     return () => {
       cancelled = true;
@@ -523,6 +529,12 @@ export const App: React.FC = () => {
               audioFrame={audioFrame}
               audioMode={audioMode}
               spotify={effectiveSpotify}
+              spotifyConnected={spotifyConnected}
+              onSpotifyDisconnected={() => {
+                setSpotifyConnected(false);
+                setLiveSpotify(null);
+                setAlbumPixels64(null);
+              }}
               micError={micError}
               onUpdateConfig={updateConfig}
               onStartMic={handleStartMic}

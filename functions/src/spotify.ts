@@ -1,24 +1,188 @@
 import * as admin from 'firebase-admin';
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const jpeg = require('jpeg-js') as {
+  decode: (data: Uint8Array, opts?: { useTArray?: boolean }) => {
+    width: number;
+    height: number;
+    data: Uint8Array;
+  };
+};
 
 export interface CompactSpotifyState {
   isPlaying: boolean;
   trackId: string;
   title: string;
   artist: string;
+  album: string;
   deviceName: string;
   albumArtUrl?: string;
+  palette?: [string, string, string];
 }
 
 interface SpotifySecretDoc {
   refreshToken: string;
   accessToken?: string;
   expiresAt?: number;
+  authMode?: 'pkce' | 'confidential';
+}
+
+const paletteCache = new Map<string, [string, string, string]>();
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
+  return (
+    '#' +
+    [clamp(r), clamp(g), clamp(b)]
+      .map((v) => v.toString(16).padStart(2, '0'))
+      .join('')
+  );
+}
+
+function saturation(r: number, g: number, b: number): number {
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  return max === 0 ? 0 : (max - min) / max;
+}
+
+/**
+ * Decodes a tiny Spotify 64x64 JPEG album cover and extracts 3 LED-friendly colors:
+ * [deepBackground, vibrantMidtone, brightHighlight], cached by image URL.
+ */
+async function extractPaletteFromJpegUrl(
+  url: string
+): Promise<[string, string, string] | undefined> {
+  if (paletteCache.has(url)) return paletteCache.get(url);
+
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return undefined;
+    const buf = new Uint8Array(await res.arrayBuffer());
+    const decoded = jpeg.decode(buf, { useTArray: true });
+    const data = decoded.data;
+
+    let bestVibrant = { score: -1, r: 6, g: 182, b: 212 };
+    let bestHighlight = { score: -1, r: 165, g: 243, b: 252 };
+    let darkR = 0;
+    let darkG = 0;
+    let darkB = 0;
+    let darkCount = 0;
+
+    // Sample every 2nd pixel (still ~1000+ samples on 64x64)
+    for (let i = 0; i < data.length; i += 8) {
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      const sat = saturation(r, g, b);
+
+      if (lum < 0.35) {
+        darkR += r;
+        darkG += g;
+        darkB += b;
+        darkCount++;
+      }
+
+      const vibrantScore = sat * (1 - Math.abs(lum - 0.52));
+      if (vibrantScore > bestVibrant.score) {
+        bestVibrant = { score: vibrantScore, r, g, b };
+      }
+
+      const highlightScore = lum * 0.65 + sat * 0.55;
+      if (highlightScore > bestHighlight.score) {
+        bestHighlight = { score: highlightScore, r, g, b };
+      }
+    }
+
+    const bgR = darkCount > 0 ? (darkR / darkCount) * 0.65 : bestVibrant.r * 0.18;
+    const bgG = darkCount > 0 ? (darkG / darkCount) * 0.65 : bestVibrant.g * 0.18;
+    const bgB = darkCount > 0 ? (darkB / darkCount) * 0.65 : bestVibrant.b * 0.18;
+
+    const palette: [string, string, string] = [
+      rgbToHex(bgR, bgG, bgB),
+      rgbToHex(bestVibrant.r, bestVibrant.g, bestVibrant.b),
+      rgbToHex(
+        Math.min(255, bestHighlight.r * 1.12),
+        Math.min(255, bestHighlight.g * 1.12),
+        Math.min(255, bestHighlight.b * 1.12)
+      ),
+    ];
+
+    if (paletteCache.size >= 100) {
+      const firstKey = paletteCache.keys().next().value;
+      if (firstKey) paletteCache.delete(firstKey);
+    }
+    paletteCache.set(url, palette);
+    return palette;
+  } catch {
+    return undefined;
+  }
+}
+
+export function isSpotifyServerConfigured(): boolean {
+  return Boolean(process.env.SPOTIFY_CLIENT_ID);
+}
+
+export async function isSpotifyLinked(deviceId: string): Promise<boolean> {
+  const snap = await admin
+    .firestore()
+    .doc(`devices/${deviceId}/secrets/spotify`)
+    .get();
+  if (!snap.exists) return false;
+  const data = snap.data() as SpotifySecretDoc | undefined;
+  return Boolean(data?.refreshToken || data?.accessToken);
+}
+
+export async function disconnectSpotify(deviceId: string): Promise<void> {
+  await admin
+    .firestore()
+    .doc(`devices/${deviceId}/secrets/spotify`)
+    .delete();
+}
+
+async function refreshAccessToken(
+  clientId: string,
+  clientSecret: string | undefined,
+  refreshToken: string,
+  preferPkce: boolean
+): Promise<{ access_token: string; expires_in: number; refresh_token?: string } | null> {
+  const attempt = async (usePkce: boolean) => {
+    const body = new URLSearchParams({
+      grant_type: 'refresh_token',
+      refresh_token: refreshToken,
+    });
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/x-www-form-urlencoded',
+    };
+    if (usePkce || !clientSecret) {
+      body.set('client_id', clientId);
+    } else {
+      headers.Authorization = `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString('base64')}`;
+    }
+    const res = await fetch('https://accounts.spotify.com/api/token', {
+      method: 'POST',
+      headers,
+      body,
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as {
+      access_token: string;
+      expires_in: number;
+      refresh_token?: string;
+    };
+  };
+
+  const first = await attempt(preferPkce);
+  if (first) return first;
+  if (clientSecret) {
+    return attempt(!preferPkce);
+  }
+  return null;
 }
 
 async function getValidAccessToken(deviceId: string): Promise<string | null> {
   const clientId = process.env.SPOTIFY_CLIENT_ID;
   const clientSecret = process.env.SPOTIFY_CLIENT_SECRET;
-  if (!clientId || !clientSecret) return null;
+  if (!clientId) return null;
 
   const ref = admin.firestore().doc(`devices/${deviceId}/secrets/spotify`);
   const snap = await ref.get();
@@ -31,25 +195,13 @@ async function getValidAccessToken(deviceId: string): Promise<string | null> {
 
   if (!data.refreshToken) return null;
 
-  const basic = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
-  const res = await fetch('https://accounts.spotify.com/api/token', {
-    method: 'POST',
-    headers: {
-      Authorization: `Basic ${basic}`,
-      'Content-Type': 'application/x-www-form-urlencoded',
-    },
-    body: new URLSearchParams({
-      grant_type: 'refresh_token',
-      refresh_token: data.refreshToken,
-    }),
-  });
-
-  if (!res.ok) return null;
-  const json = (await res.json()) as {
-    access_token: string;
-    expires_in: number;
-    refresh_token?: string;
-  };
+  const json = await refreshAccessToken(
+    clientId,
+    clientSecret,
+    data.refreshToken,
+    data.authMode !== 'confidential'
+  );
+  if (!json) return null;
 
   await ref.set(
     {
@@ -99,7 +251,11 @@ export async function exchangeSpotifyCode(
   });
 
   if (!res.ok) {
-    return { ok: false, error: `Spotify token exchange failed (HTTP ${res.status})` };
+    const detail = await res.text().catch(() => '');
+    return {
+      ok: false,
+      error: `Spotify token exchange failed (HTTP ${res.status})${detail ? `: ${detail.slice(0, 120)}` : ''}`,
+    };
   }
 
   const json = (await res.json()) as {
@@ -115,6 +271,7 @@ export async function exchangeSpotifyCode(
       {
         accessToken: json.access_token,
         expiresAt: Date.now() + json.expires_in * 1000,
+        authMode: codeVerifier ? 'pkce' : 'confidential',
         ...(json.refresh_token ? { refreshToken: json.refresh_token } : {}),
         updatedAt: Date.now(),
       },
@@ -140,6 +297,7 @@ export async function getSpotifyPlayback(
       trackId: '',
       title: '',
       artist: '',
+      album: '',
       deviceName: '',
     };
   }
@@ -151,13 +309,18 @@ export async function getSpotifyPlayback(
       id?: string;
       name?: string;
       artists?: { name: string }[];
-      album?: { images?: { url: string }[] };
+      album?: { name?: string; images?: { url: string }[] };
     };
   };
 
   if (!data.item) return null;
 
   const images = data.item.album?.images ?? [];
+  const albumArtUrl = images[images.length - 1]?.url || images[0]?.url;
+  const palette = albumArtUrl
+    ? await extractPaletteFromJpegUrl(albumArtUrl)
+    : undefined;
+
   return {
     isPlaying: Boolean(data.is_playing),
     trackId: data.item.id ?? '',
@@ -166,7 +329,9 @@ export async function getSpotifyPlayback(
       .map((a) => a.name)
       .join(', ')
       .slice(0, 48),
-    deviceName: data.device?.name ?? 'Echo Dot',
-    albumArtUrl: images[images.length - 1]?.url || images[0]?.url,
+    album: (data.item.album?.name ?? '').slice(0, 48),
+    deviceName: data.device?.name ?? 'Spotify',
+    albumArtUrl,
+    palette,
   };
 }
