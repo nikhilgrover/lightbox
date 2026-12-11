@@ -340,10 +340,10 @@ void loop() {
   dma_display->setBrightness8(hwBrightness);
 
   String activeMode = st.mode;
-  if (activeMode == "smart_auto") {
-    activeMode = (st.autoMusicOnSpotify && st.spotifyPlaying) ? "music" : "art";
-  } else if (activeMode == "art" && st.autoMusicOnSpotify && st.spotifyPlaying) {
+  if (st.autoMusicOnSpotify && st.spotifyPlaying) {
     activeMode = "music";
+  } else if (activeMode == "smart_auto") {
+    activeMode = "art";
   }
 
   float t = (millis() / 1000.0f) * st.speed;

@@ -32,13 +32,18 @@ export function resolveEffectiveMode(
   spotify: SpotifyTrackState | null,
   now: Date
 ): Exclude<DisplayMode, 'smart_auto'> {
-  if (config.mode !== 'smart_auto') {
-    return config.mode;
+  // Global auto-switch: whenever live Spotify plays and autoMusicOnSpotify is enabled,
+  // switch from any mode into Music Mode (and return automatically when paused).
+  if (
+    config.schedule.autoMusicOnSpotify &&
+    spotify?.isPlaying &&
+    (spotify.source === 'spotify_live' || config.mode === 'smart_auto')
+  ) {
+    return 'music';
   }
 
-  // Priority 1: Music playing on Echo Dot / Phone / Laptop
-  if (config.schedule.autoMusicOnSpotify && spotify?.isPlaying) {
-    return 'music';
+  if (config.mode !== 'smart_auto') {
+    return config.mode;
   }
 
   // Priority 2: Morning commute MTA window on weekdays
