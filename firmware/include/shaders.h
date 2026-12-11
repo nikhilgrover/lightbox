@@ -324,37 +324,141 @@ inline void renderClock(MatrixPanel_I2S_DMA* dma, const LightboxState& st, float
   dma->print(buf);
 }
 
+inline const uint8_t* glyph3x5(char c) {
+  static const uint8_t G_SPACE[5] = {0, 0, 0, 0, 0};
+  static const uint8_t G_DIGITS[10][5] = {
+    {0b111, 0b101, 0b101, 0b101, 0b111}, // 0
+    {0b010, 0b110, 0b010, 0b010, 0b111}, // 1
+    {0b111, 0b001, 0b111, 0b100, 0b111}, // 2
+    {0b111, 0b001, 0b111, 0b001, 0b111}, // 3
+    {0b101, 0b101, 0b111, 0b001, 0b001}, // 4
+    {0b111, 0b100, 0b111, 0b001, 0b111}, // 5
+    {0b111, 0b100, 0b111, 0b101, 0b111}, // 6
+    {0b111, 0b001, 0b010, 0b010, 0b010}, // 7
+    {0b111, 0b101, 0b111, 0b101, 0b111}, // 8
+    {0b111, 0b101, 0b111, 0b001, 0b111}, // 9
+  };
+  static const uint8_t G_ALPHA[26][5] = {
+    {0b010, 0b101, 0b111, 0b101, 0b101}, // A
+    {0b110, 0b101, 0b110, 0b101, 0b110}, // B
+    {0b011, 0b100, 0b100, 0b100, 0b011}, // C
+    {0b110, 0b101, 0b101, 0b101, 0b110}, // D
+    {0b111, 0b100, 0b110, 0b100, 0b111}, // E
+    {0b111, 0b100, 0b110, 0b100, 0b100}, // F
+    {0b011, 0b100, 0b101, 0b101, 0b011}, // G
+    {0b101, 0b101, 0b111, 0b101, 0b101}, // H
+    {0b111, 0b010, 0b010, 0b010, 0b111}, // I
+    {0b001, 0b001, 0b001, 0b101, 0b111}, // J
+    {0b101, 0b101, 0b110, 0b101, 0b101}, // K
+    {0b100, 0b100, 0b100, 0b100, 0b111}, // L
+    {0b101, 0b111, 0b111, 0b101, 0b101}, // M
+    {0b110, 0b101, 0b101, 0b101, 0b101}, // N
+    {0b111, 0b101, 0b101, 0b101, 0b111}, // O
+    {0b111, 0b101, 0b111, 0b100, 0b100}, // P
+    {0b111, 0b101, 0b101, 0b111, 0b001}, // Q
+    {0b110, 0b101, 0b110, 0b101, 0b101}, // R
+    {0b011, 0b100, 0b010, 0b001, 0b110}, // S
+    {0b111, 0b010, 0b010, 0b010, 0b010}, // T
+    {0b101, 0b101, 0b101, 0b101, 0b111}, // U
+    {0b101, 0b101, 0b101, 0b101, 0b010}, // V
+    {0b101, 0b101, 0b111, 0b111, 0b101}, // W
+    {0b101, 0b101, 0b010, 0b101, 0b101}, // X
+    {0b101, 0b101, 0b010, 0b010, 0b010}, // Y
+    {0b111, 0b001, 0b010, 0b100, 0b111}, // Z
+  };
+  static const uint8_t G_COLON[5] = {0b000, 0b010, 0b000, 0b010, 0b000};
+  static const uint8_t G_DASH[5]  = {0b000, 0b000, 0b111, 0b000, 0b000};
+  static const uint8_t G_DOT[5]   = {0b000, 0b000, 0b000, 0b000, 0b010};
+  static const uint8_t G_SLASH[5] = {0b001, 0b001, 0b010, 0b100, 0b100};
+
+  if (c >= 'a' && c <= 'z') c = c - 'a' + 'A';
+  if (c >= '0' && c <= '9') return G_DIGITS[c - '0'];
+  if (c >= 'A' && c <= 'Z') return G_ALPHA[c - 'A'];
+  if (c == ':') return G_COLON;
+  if (c == '-') return G_DASH;
+  if (c == '.') return G_DOT;
+  if (c == '/') return G_SLASH;
+  return G_SPACE;
+}
+
+inline void drawText3x5(MatrixPanel_I2S_DMA* dma, const char* text, int x, int y, Rgb8 col) {
+  int cx = x;
+  for (size_t i = 0; text[i] != '\0'; i++) {
+    const uint8_t* g = glyph3x5(text[i]);
+    for (int row = 0; row < 5; row++) {
+      uint8_t bits = g[row];
+      for (int bit = 0; bit < 3; bit++) {
+        if (bits & (1 << (2 - bit))) {
+          int px = cx + bit;
+          int py = y + row;
+          if (px >= 0 && px < 64 && py >= 0 && py < 64) {
+            dma->drawPixelRGB888(px, py, col.r, col.g, col.b);
+          }
+        }
+      }
+    }
+    cx += 4;
+  }
+}
+
 inline void renderMta(MatrixPanel_I2S_DMA* dma, const LightboxState& st) {
+  // Deep transit-sign obsidian background + header bar
   dma->fillScreenRGB888(5, 6, 9);
-  dma->fillRect(0, 0, 64, 10, dma->color565(18, 20, 28));
-  dma->drawFastHLine(0, 10, 64, dma->color565(120, 90, 20));
+  dma->fillRect(0, 0, 64, 9, dma->color565(18, 20, 28));
+  dma->drawFastHLine(0, 9, 64, dma->color565(120, 90, 20));
 
-  dma->setTextSize(1);
-  dma->setTextColor(dma->color565(251, 191, 36));
-  dma->setCursor(2, 1);
-  dma->print("NYC MTA");
+  // Header left: short station name (max 10 chars in crisp 3x5 font = 39px)
+  String hdr = st.mtaStationName.length() > 0 ? st.mtaStationName : String("NYC MTA");
+  int dashIdx = hdr.indexOf('-');
+  if (dashIdx > 0 && dashIdx <= 10) hdr = hdr.substring(0, dashIdx);
+  if (hdr.length() > 10) hdr = hdr.substring(0, 10);
+  hdr.trim();
+  drawText3x5(dma, hdr.c_str(), 2, 2, {251, 191, 36});
 
+  // Header right: compact live clock (H:MM, right-aligned to x=62)
+  struct tm timeinfo;
+  if (getLocalTime(&timeinfo, 5)) {
+    int hr = st.clock24h ? timeinfo.tm_hour : (timeinfo.tm_hour % 12 ? timeinfo.tm_hour % 12 : 12);
+    char clk[8];
+    snprintf(clk, sizeof(clk), "%d:%02d", hr, timeinfo.tm_min);
+    int clkW = strlen(clk) * 4 - 1;
+    drawText3x5(dma, clk, 62 - clkW, 2, {175, 188, 205});
+  }
+
+  if (st.mtaCount <= 0) {
+    drawText3x5(dma, "LOADING MTA", 10, 28, {251, 191, 36});
+    drawText3x5(dma, "LIVE FEED..", 10, 36, {148, 163, 184});
+    return;
+  }
+
+  // Up to 4 spacious arrival rows (13px pitch, 14-18px gap before right-aligned ETA)
   for (int i = 0; i < st.mtaCount && i < 4; i++) {
     const MtaRow& row = st.mtaRows[i];
-    int y = 13 + i * 13;
-    dma->fillCircle(6, y + 4, 5, dma->color565(row.color.r, row.color.g, row.color.b));
-    dma->setTextColor(dma->color565(row.textColor.r, row.textColor.g, row.textColor.b));
-    dma->setCursor(4, y + 1);
-    dma->print(row.route);
+    int y = 12 + i * 13;
 
-    dma->setTextColor(dma->color565(235, 240, 248));
-    dma->setCursor(14, y + 1);
-    char shortDest[7];
-    strncpy(shortDest, row.dest, 6);
-    shortDest[6] = '\0';
-    dma->print(shortDest);
+    // Circular MTA route bullet (9x9px, radius 4) + centered 3x5 glyph
+    dma->fillCircle(6, y + 4, 4, dma->color565(row.color.r, row.color.g, row.color.b));
+    char routeCh[2] = { row.route[0] ? row.route[0] : '?', '\0' };
+    drawText3x5(dma, routeCh, 5, y + 2, row.textColor);
 
-    char eta[16];
+    // Direction label (MANHTN / BKLYN / UPTOWN / DOWNTN, max 7 chars -> x=14..41)
+    char shortDest[8];
+    strncpy(shortDest, row.dest, 7);
+    shortDest[7] = '\0';
+    drawText3x5(dma, shortDest, 14, y + 2, {238, 242, 248});
+
+    // Right-aligned ETA ending cleanly at x=62 (zero overlap/clipping)
+    char eta[8];
     if (row.minutes <= 0) strcpy(eta, "NOW");
-    else snprintf(eta, sizeof(eta), "%dm", min(row.minutes, 99));
-    dma->setTextColor(row.minutes <= 2 ? dma->color565(52, 211, 153) : dma->color565(251, 191, 36));
-    dma->setCursor(48, y + 1);
-    dma->print(eta);
+    else snprintf(eta, sizeof(eta), "%dM", min(row.minutes, 99));
+    int etaW = strlen(eta) * 4 - 1;
+    Rgb8 etaCol = (row.minutes <= 2) ? Rgb8{52, 211, 153} : Rgb8{251, 191, 36};
+    drawText3x5(dma, eta, 62 - etaW, y + 2, etaCol);
+
+    // Subtle row divider
+    if (i < min(st.mtaCount, 4) - 1) {
+      dma->drawFastHLine(2, y + 11, 60, dma->color565(32, 37, 48));
+    }
   }
 }
 

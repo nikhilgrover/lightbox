@@ -43,6 +43,41 @@ const ROUTE_META: Record<
   W: { feed: 'nqrw', color: '#FCCC0A', textColor: '#000000', north: 'ASTORIA', south: 'WHITEHLL' },
 };
 
+/**
+ * Detects Brooklyn MTA GTFS stop IDs so signage reads "MANHTN" / "BKLYN"
+ * from Brooklyn stations and "UPTOWN" / "DOWNTN" elsewhere (clean 5-6 char labels).
+ */
+function isBrooklynStop(stopId: string): boolean {
+  const base = stopId.replace(/[NS]$/, '');
+  const prefix = base[0];
+  const num = parseInt(base.slice(1), 10);
+  if (Number.isNaN(num)) {
+    const allNum = parseInt(base, 10);
+    return !Number.isNaN(allNum) && allNum >= 231 && allNum <= 257;
+  }
+  if (prefix === '2' || prefix === '3') return parseInt(base, 10) >= 231 && parseInt(base, 10) <= 257;
+  if (prefix === '4') return parseInt(base, 10) >= 420 && parseInt(base, 10) <= 423;
+  if (prefix === 'A') return num >= 40 && num <= 65;
+  if (prefix === 'D') return num >= 24 && num <= 43;
+  if (prefix === 'F') return num >= 20 && num <= 39;
+  if (prefix === 'R') return num >= 28 && num <= 45;
+  if (prefix === 'L') return num >= 8 && num <= 29;
+  if (prefix === 'G') return num >= 22 && num <= 36;
+  if (prefix === 'M') return num >= 11 && num <= 18;
+  if (prefix === 'J') return num >= 20 && num <= 31;
+  return false;
+}
+
+function getDirectionLabel(stopId: string, routeId: string, dir: 'N' | 'S'): string {
+  if (routeId === 'L') return dir === 'N' ? 'MANHTN' : 'BKLYN';
+  if (routeId === '7') return dir === 'N' ? 'QUEENS' : 'MANHTN';
+  if (routeId === 'G') return dir === 'N' ? 'QUEENS' : 'BKLYN';
+  if (isBrooklynStop(stopId)) {
+    return dir === 'N' ? 'MANHTN' : 'BKLYN';
+  }
+  return dir === 'N' ? 'UPTOWN' : 'DOWNTN';
+}
+
 export interface CompactArrival {
   r: string;   // routeId
   d: string;   // destination (short)
@@ -108,7 +143,7 @@ export async function getCompactMtaArrivals(
         const dir = sid.endsWith('S') ? 'S' : 'N';
         arrivals.push({
           r: routeId,
-          d: dir === 'N' ? meta.north : meta.south,
+          d: getDirectionLabel(sid, routeId, dir),
           m: mins,
           c: meta.color,
           tc: meta.textColor,

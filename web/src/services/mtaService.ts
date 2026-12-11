@@ -79,20 +79,52 @@ async function fetchFeed(feedKey: FeedKey): Promise<transit_realtime.FeedMessage
   throw lastErr;
 }
 
+function isBrooklynStop(stopId: string): boolean {
+  const base = stopId.replace(/[NS]$/, '');
+  const prefix = base[0];
+  const num = parseInt(base.slice(1), 10);
+  if (Number.isNaN(num)) {
+    const allNum = parseInt(base, 10);
+    return !Number.isNaN(allNum) && allNum >= 231 && allNum <= 257;
+  }
+  if (prefix === '2' || prefix === '3') return parseInt(base, 10) >= 231 && parseInt(base, 10) <= 257;
+  if (prefix === '4') return parseInt(base, 10) >= 420 && parseInt(base, 10) <= 423;
+  if (prefix === 'A') return num >= 40 && num <= 65;
+  if (prefix === 'D') return num >= 24 && num <= 43;
+  if (prefix === 'F') return num >= 20 && num <= 39;
+  if (prefix === 'R') return num >= 28 && num <= 45;
+  if (prefix === 'L') return num >= 8 && num <= 29;
+  if (prefix === 'G') return num >= 22 && num <= 36;
+  if (prefix === 'M') return num >= 11 && num <= 18;
+  if (prefix === 'J') return num >= 20 && num <= 31;
+  return false;
+}
+
+function getDirectionLabel(stopId: string, routeId: string, dir: 'N' | 'S'): string {
+  if (routeId === 'L') return dir === 'N' ? 'MANHTN' : 'BKLYN';
+  if (routeId === '7') return dir === 'N' ? 'QUEENS' : 'MANHTN';
+  if (routeId === 'G') return dir === 'N' ? 'QUEENS' : 'BKLYN';
+  if (isBrooklynStop(stopId)) {
+    return dir === 'N' ? 'MANHTN' : 'BKLYN';
+  }
+  return dir === 'N' ? 'UPTOWN' : 'DOWNTN';
+}
+
 export function getFallbackMtaArrivals(mta: MtaConfig): MtaArrivalItem[] {
   const sampleRoutes = mta.routes.slice(0, 4);
   const mins = [1, 4, 7, 11];
+  const sampleStop = mta.stopIds[0] || '';
   return sampleRoutes.map((routeId, idx) => {
     const meta = MTA_ROUTE_STYLE[routeId] ?? {
       color: '#FCCC0A',
       textColor: '#000000',
       north: 'UPTOWN',
-      south: 'DOWNTOWN',
+      south: 'DOWNTN',
     };
     const dir: 'N' | 'S' = mta.direction === 'S' ? 'S' : 'N';
     return {
       routeId,
-      destination: dir === 'N' ? meta.north : meta.south,
+      destination: getDirectionLabel(sampleStop, routeId, dir),
       direction: dir,
       minutesAway: mins[idx] ?? idx * 3 + 2,
       isArriving: idx === 0,
@@ -138,7 +170,7 @@ export async function fetchLiveMtaArrivals(
           const dir: 'N' | 'S' = sid.endsWith('S') ? 'S' : 'N';
           items.push({
             routeId,
-            destination: dir === 'N' ? meta.north : meta.south,
+            destination: getDirectionLabel(sid, routeId, dir),
             direction: dir,
             minutesAway,
             isArriving: diffSec <= 45,

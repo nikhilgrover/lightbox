@@ -75,6 +75,11 @@ void syncFromFirebase() {
           gState.palette[2] = parseHexRgb(pal[2], gState.palette[2]);
         }
 
+        JsonObject mtaCfg = cfg["mta"];
+        if (!mtaCfg.isNull() && !mtaCfg["stationName"].isNull()) {
+          gState.mtaStationName = String((const char*)(mtaCfg["stationName"] | "NYC MTA"));
+        }
+
         JsonObject txt = cfg["text"];
         if (!txt.isNull()) {
           gState.textMessage = String((const char*)(txt["message"] | "WELCOME HOME"));

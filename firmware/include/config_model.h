@@ -68,6 +68,7 @@ struct LightboxState {
   String textBackdrop = "waves";     // obsidian | waves | aurora | gradient
 
   // Live NYC MTA arrivals synced from Firebase Functions
+  String mtaStationName = "NYC MTA";
   int mtaCount = 0;
   MtaRow mtaRows[4];
 };
