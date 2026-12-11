@@ -59,38 +59,42 @@ void fetchAlbumArtIfNeeded(const String& trackId) {
   int code = http.GET();
   if (code == 200) {
     WiFiClient* stream = http.getStreamPtr();
-    static uint16_t tmpBuf[64 * 64];
-    uint8_t* dst = reinterpret_cast<uint8_t*>(tmpBuf);
-    size_t want = sizeof(tmpBuf);
+    uint8_t* tmpBuf = reinterpret_cast<uint8_t*>(ps_malloc(64 * 64 * 2));
+    if (!tmpBuf) tmpBuf = reinterpret_cast<uint8_t*>(malloc(64 * 64 * 2));
+    size_t want = 64 * 64 * 2;
     size_t got = 0;
     unsigned long startMs = millis();
 
-    while (got < want && millis() - startMs < 7000) {
-      int n = stream->read(dst + got, want - got);
-      if (n > 0) {
-        got += static_cast<size_t>(n);
-      } else if (!stream->connected() && stream->available() <= 0) {
-        break;
-      } else {
-        delay(5);
+    if (tmpBuf) {
+      while (got < want && millis() - startMs < 7000) {
+        int n = stream->read(tmpBuf + got, want - got);
+        if (n > 0) {
+          got += static_cast<size_t>(n);
+        } else if (!stream->connected() && stream->available() <= 0) {
+          break;
+        } else {
+          delay(5);
+        }
       }
-    }
 
-    if (got == want && xSemaphoreTake(stateMutex, portMAX_DELAY)) {
-      memcpy(gAlbumArt565, tmpBuf, want);
-      gState.hasAlbumArt = true;
-      gLoadedAlbumTrackId = trackId;
-      xSemaphoreGive(stateMutex);
-      Serial.printf("[Lightbox] Loaded 64x64 album art (%u bytes) for %s\n",
-                    static_cast<unsigned>(got), trackId.c_str());
-    } else {
-      Serial.printf("[Lightbox] AlbumArt incomplete (%u/%u bytes)\n",
-                    static_cast<unsigned>(got), static_cast<unsigned>(want));
+      if (got == want && xSemaphoreTake(stateMutex, portMAX_DELAY)) {
+        memcpy(gAlbumArt565, tmpBuf, want);
+        gState.hasAlbumArt = true;
+        gLoadedAlbumTrackId = trackId;
+        xSemaphoreGive(stateMutex);
+        Serial.printf("[Lightbox] Loaded 64x64 album art (%u bytes) for %s\n",
+                      static_cast<unsigned>(got), trackId.c_str());
+      } else {
+        Serial.printf("[Lightbox] AlbumArt incomplete (%u/%u bytes)\n",
+                      static_cast<unsigned>(got), static_cast<unsigned>(want));
+      }
+      free(tmpBuf);
     }
   } else {
     Serial.printf("[Lightbox] AlbumArt HTTP %d (%s)\n", code, artUrl.c_str());
   }
   http.end();
+  client.stop();
 }
 
 void syncFromFirebase() {
@@ -206,18 +210,7 @@ void syncFromFirebase() {
     Serial.printf("[Lightbox] Sync HTTP error: %d (%s)\n", code, http.errorToString(code).c_str());
   }
   http.end();
-
-  // Fetch 8KB 64x64 RGB565 cover art once per song change
-  String trackToFetch;
-  bool shouldFetch = false;
-  if (xSemaphoreTake(stateMutex, 10)) {
-    trackToFetch = gState.spotifyTrackId;
-    shouldFetch = gState.spotifyPlaying && trackToFetch.length() > 0 && trackToFetch != gLoadedAlbumTrackId;
-    xSemaphoreGive(stateMutex);
-  }
-  if (shouldFetch) {
-    fetchAlbumArtIfNeeded(trackToFetch);
-  }
+  client.stop();
 }
 
 // Core 0 Task: Wi-Fi, Firebase Cloud Sync, SHTC3 Temp, BOOT Reset Check, and Room Audio FFT DSP
@@ -265,6 +258,18 @@ void networkAndAudioTask(void*) {
       if (millis() - lastSyncMs >= 2500) {
         lastSyncMs = millis();
         syncFromFirebase();
+
+        // Fetch 8KB 64x64 RGB565 cover art AFTER syncFromFirebase()'s TLS client is freed
+        String trackToFetch;
+        bool shouldFetch = false;
+        if (xSemaphoreTake(stateMutex, 10)) {
+          trackToFetch = gState.spotifyTrackId;
+          shouldFetch = gState.spotifyPlaying && trackToFetch.length() > 0 && trackToFetch != gLoadedAlbumTrackId;
+          xSemaphoreGive(stateMutex);
+        }
+        if (shouldFetch) {
+          fetchAlbumArtIfNeeded(trackToFetch);
+        }
       }
     } else if (millis() - lastReconnectMs >= 15000) {
       lastReconnectMs = millis();
