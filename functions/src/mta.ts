@@ -69,11 +69,11 @@ function isBrooklynStop(stopId: string): boolean {
 }
 
 function getDirectionLabel(stopId: string, routeId: string, dir: 'N' | 'S'): string {
-  if (routeId === 'L') return dir === 'N' ? 'MANHTN' : 'BKLYN';
-  if (routeId === '7') return dir === 'N' ? 'QUEENS' : 'MANHTN';
+  if (routeId === 'L') return dir === 'N' ? 'MAN' : 'BKLYN';
+  if (routeId === '7') return dir === 'N' ? 'QUEENS' : 'MAN';
   if (routeId === 'G') return dir === 'N' ? 'QUEENS' : 'BKLYN';
   if (isBrooklynStop(stopId)) {
-    return dir === 'N' ? 'MANHTN' : 'BKLYN';
+    return dir === 'N' ? 'MAN' : 'BKLYN';
   }
   return dir === 'N' ? 'UPTOWN' : 'DOWNTN';
 }

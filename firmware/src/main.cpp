@@ -9,6 +9,7 @@
 #include "config_model.h"
 #include "shaders.h"
 #include "audio_dsp.h"
+#include "shtc3.h"
 #include "wifi_portal.h"
 
 #if __has_include("secrets.h")
@@ -19,12 +20,66 @@
 
 MatrixPanel_I2S_DMA* dma_display = nullptr;
 AudioDsp audioDsp;
+Shtc3Sensor shtc3;
 LightboxWiFiPortal wifiPortal;
 RuntimeDeviceConfig runtimeCfg;
 SemaphoreHandle_t stateMutex;
 
 LightboxState gState;
 AudioState gAudio = {};
+uint16_t gAlbumArt565[64 * 64] = {0};
+String gLoadedAlbumTrackId = "";
+
+void fetchAlbumArtIfNeeded(const String& trackId) {
+  if (trackId.length() == 0 || trackId == gLoadedAlbumTrackId) return;
+  if (WiFi.status() != WL_CONNECTED) return;
+
+  String artUrl = runtimeCfg.syncUrl;
+  artUrl.replace("/api/deviceSync", "/api/albumArt");
+  if (artUrl == runtimeCfg.syncUrl) return;
+
+  WiFiClientSecure client;
+  client.setInsecure();
+  HTTPClient http;
+  http.setTimeout(6000);
+  if (!http.begin(client, artUrl)) return;
+  if (runtimeCfg.apiKey.length() > 0) {
+    http.addHeader("x-device-key", runtimeCfg.apiKey);
+  }
+
+  int code = http.GET();
+  if (code == 200) {
+    WiFiClient* stream = http.getStreamPtr();
+    static uint16_t tmpBuf[64 * 64];
+    uint8_t* dst = reinterpret_cast<uint8_t*>(tmpBuf);
+    size_t want = sizeof(tmpBuf);
+    size_t got = 0;
+    unsigned long startMs = millis();
+
+    while (got < want && millis() - startMs < 5000) {
+      int avail = stream->available();
+      if (avail > 0) {
+        size_t chunk = min<size_t>(static_cast<size_t>(avail), want - got);
+        int n = stream->readBytes(dst + got, chunk);
+        if (n > 0) got += static_cast<size_t>(n);
+      } else if (!stream->connected()) {
+        break;
+      } else {
+        delay(2);
+      }
+    }
+
+    if (got == want && xSemaphoreTake(stateMutex, portMAX_DELAY)) {
+      memcpy(gAlbumArt565, tmpBuf, want);
+      gState.hasAlbumArt = true;
+      gLoadedAlbumTrackId = trackId;
+      xSemaphoreGive(stateMutex);
+      Serial.printf("[Lightbox] Loaded 64x64 album art (%u bytes) for track %s\n",
+                    static_cast<unsigned>(got), trackId.c_str());
+    }
+  }
+  http.end();
+}
 
 void syncFromFirebase() {
   if (WiFi.status() != WL_CONNECTED) return;
@@ -56,6 +111,7 @@ void syncFromFirebase() {
         gState.musicStyle = String((const char*)(cfg["musicStyle"] | "audio_waves"));
         gState.clockStyle = String((const char*)(cfg["clockStyle"] | "minimal_wave"));
         gState.clock24h = cfg["clock24h"] | false;
+        gState.showIndoorTemp = cfg["showIndoorTemp"] | true;
         gState.brightness = cfg["brightness"] | 68;
         gState.speed = cfg["speed"] | 1.0f;
         gState.scale = cfg["scale"] | 1.0f;
@@ -94,8 +150,11 @@ void syncFromFirebase() {
       }
 
       JsonObject sp = doc["spotify"];
+      String nextTrackId = "";
       if (!sp.isNull()) {
         gState.spotifyPlaying = sp["isPlaying"] | false;
+        nextTrackId = String((const char*)(sp["trackId"] | ""));
+        gState.spotifyTrackId = nextTrackId;
         gState.spotifyTitle = String((const char*)(sp["title"] | ""));
         gState.spotifyArtist = String((const char*)(sp["artist"] | ""));
         JsonArray spPal = sp["palette"];
@@ -109,6 +168,7 @@ void syncFromFirebase() {
         }
       } else {
         gState.spotifyPlaying = false;
+        gState.spotifyTrackId = "";
         gState.hasSpotifyPalette = false;
       }
 
@@ -124,9 +184,9 @@ void syncFromFirebase() {
         gState.mtaRows[i].textColor = parseHexRgb(mta[i]["tc"] | "#000000");
       }
       xSemaphoreGive(stateMutex);
-      Serial.printf("[Lightbox] Sync OK (200) | mode=%s art=%s br=%u rms=%.4f sp=%d\n",
+      Serial.printf("[Lightbox] Sync OK (200) | mode=%s art=%s br=%u rms=%.4f sp=%d temp=%.1fF\n",
                     gState.mode.c_str(), gState.artPattern.c_str(), gState.brightness,
-                    gAudio.rms, gState.spotifyPlaying ? 1 : 0);
+                    gAudio.rms, gState.spotifyPlaying ? 1 : 0, gState.indoorTempF);
     } else if (err) {
       Serial.printf("[Lightbox] JSON parse error: %s\n", err.c_str());
     }
@@ -134,13 +194,26 @@ void syncFromFirebase() {
     Serial.printf("[Lightbox] Sync HTTP error: %d (%s)\n", code, http.errorToString(code).c_str());
   }
   http.end();
+
+  // Fetch 8KB 64x64 RGB565 cover art once per song change
+  String trackToFetch;
+  bool shouldFetch = false;
+  if (xSemaphoreTake(stateMutex, 10)) {
+    trackToFetch = gState.spotifyTrackId;
+    shouldFetch = gState.spotifyPlaying && trackToFetch.length() > 0 && trackToFetch != gLoadedAlbumTrackId;
+    xSemaphoreGive(stateMutex);
+  }
+  if (shouldFetch) {
+    fetchAlbumArtIfNeeded(trackToFetch);
+  }
 }
 
-// Core 0 Task: Wi-Fi, Firebase Cloud Sync, BOOT Reset Check, and Room Audio FFT DSP
+// Core 0 Task: Wi-Fi, Firebase Cloud Sync, SHTC3 Temp, BOOT Reset Check, and Room Audio FFT DSP
 void networkAndAudioTask(void*) {
   unsigned long lastSyncMs = 0;
   unsigned long lastReconnectMs = 0;
   unsigned long lastAudioLogMs = 0;
+  unsigned long lastTempMs = 0;
   AudioState localAudio = {};
   for (;;) {
     wifiPortal.checkResetButton();
@@ -157,6 +230,17 @@ void networkAndAudioTask(void*) {
     if (xSemaphoreTake(stateMutex, 5)) {
       gAudio = localAudio;
       xSemaphoreGive(stateMutex);
+    }
+
+    if (shtc3.isReady() && (lastTempMs == 0 || millis() - lastTempMs >= 10000)) {
+      lastTempMs = millis();
+      float tf = 0.0f, rh = 0.0f;
+      if (shtc3.read(tf, rh) && xSemaphoreTake(stateMutex, 10)) {
+        gState.indoorTempF = tf;
+        gState.indoorHumidity = rh;
+        gState.hasIndoorTemp = true;
+        xSemaphoreGive(stateMutex);
+      }
     }
 
     if (logAudio && millis() - lastAudioLogMs >= 3000) {
@@ -212,6 +296,7 @@ void setup() {
 
   Serial.println("[Lightbox] Initializing I2S audio...");
   audioDsp.begin();
+  shtc3.begin();
 
   // Load saved NVS config (sync URL, API key, timezone) & connect via plug-and-play portal
   Serial.println("[Lightbox] Starting Wi-Fi / Captive Portal...");
@@ -276,14 +361,14 @@ void loop() {
     } else if (st.musicStyle == "beat_aurora") {
       LightboxShaders::renderBeatAurora(dma_display, st, au, t);
     } else if (st.musicStyle == "album_eq") {
-      LightboxShaders::renderAlbumEq(dma_display, st, au, t);
+      LightboxShaders::renderAlbumEq(dma_display, st, au, t, gAlbumArt565);
     } else {
       LightboxShaders::renderAudioWaves(dma_display, st, au, t);
     }
   } else if (activeMode == "clock") {
     LightboxShaders::renderClock(dma_display, st, t);
   } else if (activeMode == "mta") {
-    LightboxShaders::renderMta(dma_display, st);
+    LightboxShaders::renderMta(dma_display, st, t);
   } else if (activeMode == "text") {
     LightboxShaders::renderText(dma_display, st, t);
   } else {

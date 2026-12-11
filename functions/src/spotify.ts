@@ -27,6 +27,7 @@ interface SpotifySecretDoc {
 }
 
 const paletteCache = new Map<string, [string, string, string]>();
+const artRgb565Cache = new Map<string, Buffer>();
 
 function rgbToHex(r: number, g: number, b: number): string {
   const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
@@ -279,6 +280,55 @@ export async function exchangeSpotifyCode(
     );
 
   return { ok: true };
+}
+
+/**
+ * Downloads & decodes a Spotify cover JPEG, resamples to 64x64 RGB565 little-endian (8,192 bytes),
+ * and caches it by image URL so the standalone ESP32-S3 can render full-color album art with zero
+ * on-device JPEG decoding overhead.
+ */
+export async function getSpotifyAlbumArtRgb565(
+  deviceId: string
+): Promise<Buffer | null> {
+  const playback = await getSpotifyPlayback(deviceId);
+  const url = playback?.albumArtUrl;
+  if (!url) return null;
+
+  if (artRgb565Cache.has(url)) {
+    return artRgb565Cache.get(url) ?? null;
+  }
+
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const raw = new Uint8Array(await res.arrayBuffer());
+    const decoded = jpeg.decode(raw, { useTArray: true });
+    const { width, height, data } = decoded;
+    if (!width || !height) return null;
+
+    const out = Buffer.allocUnsafe(64 * 64 * 2);
+    for (let y = 0; y < 64; y++) {
+      const sy = Math.min(height - 1, Math.floor(((y + 0.5) * height) / 64));
+      for (let x = 0; x < 64; x++) {
+        const sx = Math.min(width - 1, Math.floor(((x + 0.5) * width) / 64));
+        const idx = (sy * width + sx) * 4;
+        const r = data[idx];
+        const g = data[idx + 1];
+        const b = data[idx + 2];
+        const rgb565 = ((r & 0xf8) << 8) | ((g & 0xfc) << 3) | (b >> 3);
+        out.writeUInt16LE(rgb565, (y * 64 + x) * 2);
+      }
+    }
+
+    if (artRgb565Cache.size >= 40) {
+      const oldest = artRgb565Cache.keys().next().value;
+      if (oldest) artRgb565Cache.delete(oldest);
+    }
+    artRgb565Cache.set(url, out);
+    return out;
+  } catch {
+    return null;
+  }
 }
 
 export async function getSpotifyPlayback(

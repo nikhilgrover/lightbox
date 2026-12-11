@@ -32,6 +32,10 @@ struct LightboxState {
   String musicStyle = "audio_waves"; // audio_waves | spectrum | radial | album_eq | beat_aurora
   String clockStyle = "minimal_wave";
   bool clock24h = false;
+  bool showIndoorTemp = true;
+  bool hasIndoorTemp = false;
+  float indoorTempF = 70.0f;
+  float indoorHumidity = 45.0f;
 
   uint8_t brightness = 68;        // 5..100 (scaled safely to MAX_SAFE_BRIGHTNESS)
   float speed = 1.0f;
@@ -48,8 +52,10 @@ struct LightboxState {
 
   // Live Spotify playback synced from Firebase Functions
   bool spotifyPlaying = false;
+  String spotifyTrackId = "";
   String spotifyTitle = "";
   String spotifyArtist = "";
+  bool hasAlbumArt = false;
   bool hasSpotifyPalette = false;
   Rgb8 spotifyPalette[3] = {
     {3, 37, 108},

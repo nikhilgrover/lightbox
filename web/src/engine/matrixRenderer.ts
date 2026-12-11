@@ -593,7 +593,7 @@ export class MatrixRenderer {
   }
 
   private renderMta(ctx: RenderContext, now: Date) {
-    const { config, mtaArrivals } = ctx;
+    const { config, mtaArrivals, nowMs } = ctx;
 
     // Deep transit-sign obsidian background
     for (let y = 0; y < 64; y++) {
@@ -602,12 +602,35 @@ export class MatrixRenderer {
       }
     }
 
-    // Header bar: Station short title + compact clock
-    const headerLabel = config.mta.stationName.slice(0, 10).toUpperCase();
-    drawText3x5(this.currentBuf, headerLabel, 2, 2, [251, 191, 36]);
-    const hh = (now.getHours() % 12 || 12).toString();
+    // Header bar: Auto-scrolling station title cleanly masked before compact clock
+    const headerLabel = (config.mta.stationName || 'NYC MTA').trim().toUpperCase();
+    const hdrW = headerLabel.length * 4 - 1;
+    let hdrX = 2;
+    if (hdrW > 41) {
+      const overflow = hdrW - 41 + 4;
+      const scrollSec = overflow / 12;
+      const cycle = 1.6 + scrollSec + 1.4;
+      const phase = (nowMs / 1000) % cycle;
+      if (phase > 1.6) {
+        const offset = Math.floor(Math.min(scrollSec, phase - 1.6) * 12);
+        hdrX = 2 - offset;
+      }
+    }
+    drawText3x5(this.currentBuf, headerLabel, hdrX, 2, [251, 191, 36]);
+
+    // Mask header right side (x=43..63) before drawing compact clock so scrolling title never overlaps
+    for (let y = 0; y < 9; y++) {
+      for (let x = 43; x < 64; x++) {
+        setPixel(this.currentBuf, x, y, [18, 20, 28]);
+      }
+    }
+    const rawH = now.getHours();
+    const hh = config.clock24h
+      ? rawH.toString().padStart(2, '0')
+      : (rawH % 12 || 12).toString();
     const mm = now.getMinutes().toString().padStart(2, '0');
-    drawText3x5(this.currentBuf, `${hh}:${mm}`, 46, 2, [180, 190, 205]);
+    const clkStr = `${hh}:${mm}`;
+    drawText3x5(this.currentBuf, clkStr, 63 - clkStr.length * 4, 2, [180, 190, 205]);
 
     // Amber divider line
     for (let x = 0; x < 64; x++) {
@@ -623,17 +646,19 @@ export class MatrixRenderer {
     }
 
     rows.forEach((arr, idx) => {
-      const yBase = 12 + idx * 13;
-      const bulletRgb = hexToRgb(arr.color);
+      const yBase = 11 + idx * 13;
+      const rawBullet = hexToRgb(arr.color);
       const textRgb = hexToRgb(arr.textColor);
+      const isDarkGlyph = textRgb[0] < 40 && textRgb[1] < 40 && textRgb[2] < 40;
+      const bulletRgb = scaleRgb(rawBullet, isDarkGlyph ? 0.78 : 0.92);
 
-      // Authentic circular MTA route bullet (radius 4.6)
-      drawFilledCircle(this.currentBuf, 6, yBase + 5, 4.6, bulletRgb);
-      drawText3x5(this.currentBuf, arr.routeId.slice(0, 1), 5, yBase + 3, textRgb);
+      // Bigger 11x11 circular MTA route bullet + crisp 5x7 route letter
+      drawFilledCircle(this.currentBuf, 6, yBase + 5, 5.1, bulletRgb);
+      drawText5x7(this.currentBuf, arr.routeId.slice(0, 1), 4, yBase + 2, textRgb, 1, false);
 
-      // Destination label (truncated crisply to fit before countdown)
-      const dest = arr.destination.toUpperCase().slice(0, 8);
-      drawText3x5(this.currentBuf, dest, 14, yBase + 3, [238, 242, 246]);
+      // Short borough-aware direction label (MAN / BKLYN / UPTOWN / DOWNTN)
+      const dest = arr.destination.toUpperCase().slice(0, 7);
+      drawText3x5(this.currentBuf, dest, 15, yBase + 3, [238, 242, 246]);
 
       // Arrival minutes right-aligned (amber/emerald highlight when arriving)
       const eta = arr.isArriving || arr.minutesAway <= 0 ? 'NOW' : `${arr.minutesAway}M`;
@@ -644,7 +669,7 @@ export class MatrixRenderer {
       // Subtle row separator
       if (idx < rows.length - 1) {
         for (let x = 2; x < 62; x++) {
-          setPixel(this.currentBuf, x, yBase + 11, [35, 40, 52]);
+          setPixel(this.currentBuf, x, yBase + 12, [35, 40, 52]);
         }
       }
     });

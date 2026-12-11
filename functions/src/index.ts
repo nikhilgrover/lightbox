@@ -4,6 +4,7 @@ import { getCompactMtaArrivals } from './mta';
 import {
   disconnectSpotify,
   exchangeSpotifyCode,
+  getSpotifyAlbumArtRgb565,
   getSpotifyPlayback,
   isSpotifyLinked,
   isSpotifyServerConfigured,
@@ -138,6 +139,35 @@ export const spotifyExchange = onRequest({ cors: true }, async (req, res) => {
       return;
     }
     res.json({ ok: true, connected: true });
+  } catch (err) {
+    res.status(500).json({ error: String(err) });
+  }
+});
+
+/**
+ * Returns raw 64x64 RGB565 (8,192 bytes) of the currently playing Spotify track's album art
+ * so the ESP32-S3 can draw full-color cover art directly with zero JPEG decoding on the MCU.
+ */
+export const albumArt = onRequest({ cors: true }, async (req, res) => {
+  try {
+    const deviceId = String(req.query.deviceId || 'living-room-lightbox');
+    const apiKey = String(req.query.key || req.headers['x-device-key'] || '');
+    const expectedKey = process.env.LIGHTBOX_DEVICE_KEY;
+
+    if (expectedKey && apiKey !== expectedKey) {
+      res.status(401).json({ error: 'Unauthorized device key' });
+      return;
+    }
+
+    const buf = await getSpotifyAlbumArtRgb565(deviceId);
+    if (!buf) {
+      res.status(204).end();
+      return;
+    }
+
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).send(buf);
   } catch (err) {
     res.status(500).json({ error: String(err) });
   }

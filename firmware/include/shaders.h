@@ -5,11 +5,11 @@
 
 namespace LightboxShaders {
 
-inline void renderWaves(MatrixPanel_I2S_DMA* dma, const LightboxState& st, float t) {
+inline void renderWaves(MatrixPanel_I2S_DMA* dma, const LightboxState& st, float t, float dim = 1.0f) {
   float s = max(0.35f, st.scale);
   for (int y = 0; y < 64; y++) {
     float ny = y / 64.0f;
-    float depth = 0.25f + 0.75f * (1.0f - ny * 0.55f);
+    float depth = (0.25f + 0.75f * (1.0f - ny * 0.55f)) * dim;
     for (int x = 0; x < 64; x++) {
       float nx = (x / 64.0f) * 6.28318f * s;
       float w1 = sinf(nx * 1.2f + t * 1.1f) * 0.11f;
@@ -238,92 +238,6 @@ inline void renderBeatAurora(MatrixPanel_I2S_DMA* dma, const LightboxState& st, 
   }
 }
 
-inline void renderAlbumEq(MatrixPanel_I2S_DMA* dma, const LightboxState& st, const AudioState& audio, float t) {
-  static float peakHold[16] = {0};
-
-  // Top 28px: Smooth album-palette aura + live track/artist marquee
-  for (int y = 0; y < 28; y++) {
-    float ny = y / 28.0f;
-    for (int x = 0; x < 64; x++) {
-      float nx = x / 64.0f;
-      float shimmer = sinf(nx * 5.0f + t * 1.2f + ny * 2.0f) * 0.12f;
-      Rgb8 c = samplePalette3(st.palette, constrain(nx * 0.65f + ny * 0.35f + shimmer, 0.0f, 1.0f));
-      float k = 0.28f + audio.beatDecay * 0.18f;
-      dma->drawPixelRGB888(x, y, c.r * k, c.g * k, c.b * k);
-    }
-  }
-
-  // Bottom 36px: Dark stage for crisp 16-band EQ bars
-  dma->fillRect(0, 28, 64, 36, dma->color565(st.palette[0].r / 7, st.palette[0].g / 7, st.palette[0].b / 7));
-  dma->drawFastHLine(0, 28, 64, dma->color565(st.palette[1].r / 2, st.palette[1].g / 2, st.palette[1].b / 2));
-
-  // Scrolling Spotify track title & artist (or live mic indicator when no Spotify track)
-  String line1 = st.spotifyTitle.length() > 0 ? st.spotifyTitle : String("LIVE MUSIC");
-  String line2 = st.spotifyArtist.length() > 0 ? st.spotifyArtist : String("ROOM AUDIO FFT");
-  line1.toUpperCase();
-  line2.toUpperCase();
-
-  dma->setTextWrap(false);
-  dma->setTextSize(1);
-
-  auto drawMarquee = [&](const String& txt, int y, Rgb8 col, float speedPx) {
-    int w = txt.length() * 6;
-    int x = (w <= 60) ? (64 - w) / 2 : (64 - static_cast<int>(fmodf(t * speedPx, static_cast<float>(w + 68))));
-    dma->setTextColor(dma->color565(0, 0, 0));
-    dma->setCursor(x + 1, y + 1);
-    dma->print(txt);
-    dma->setTextColor(dma->color565(col.r, col.g, col.b));
-    dma->setCursor(x, y);
-    dma->print(txt);
-  };
-
-  drawMarquee(line1, 5, {255, 255, 255}, 18.0f);
-  drawMarquee(line2, 16, st.palette[2], 14.0f);
-
-  // Bottom 16-band live EQ with peak hold
-  for (int b = 0; b < 16; b++) {
-    int barH = static_cast<int>(constrain(audio.bands[b], 0.0f, 1.0f) * 32.0f);
-    if (barH >= peakHold[b]) peakHold[b] = barH;
-    else peakHold[b] = max(0.0f, peakHold[b] - 0.35f);
-
-    int x0 = b * 4;
-    for (int h = 0; h < barH; h++) {
-      Rgb8 c = samplePalette3(st.palette, 0.2f + (h / 32.0f) * 0.8f);
-      dma->drawFastHLine(x0, 62 - h, 3, dma->color565(c.r, c.g, c.b));
-    }
-    int py = max(30, static_cast<int>(62 - peakHold[b]));
-    dma->drawFastHLine(x0, py, 3, dma->color565(255, 255, 255));
-  }
-}
-
-inline void renderClock(MatrixPanel_I2S_DMA* dma, const LightboxState& st, float t) {
-  renderWaves(dma, st, t * 0.55f);
-  // Subtle dark tint behind clock text for crisp readability
-  for (int y = 16; y < 48; y++) {
-    for (int x = 4; x < 60; x++) {
-      // Gentle vignette box
-      if (y == 16 || y == 47 || x == 4 || x == 59) continue;
-    }
-  }
-  struct tm timeinfo;
-  if (!getLocalTime(&timeinfo, 10)) {
-    dma->setTextSize(1);
-    dma->setTextColor(dma->color565(255, 255, 255));
-    dma->setCursor(12, 28);
-    dma->print("SYNCING");
-    return;
-  }
-
-  int hr = st.clock24h ? timeinfo.tm_hour : (timeinfo.tm_hour % 12 ? timeinfo.tm_hour % 12 : 12);
-  char buf[8];
-  snprintf(buf, sizeof(buf), "%d:%02d", hr, timeinfo.tm_min);
-
-  dma->setTextSize(2);
-  dma->setTextColor(dma->color565(255, 255, 255));
-  dma->setCursor(strlen(buf) <= 4 ? 10 : 4, 22);
-  dma->print(buf);
-}
-
 inline const uint8_t* glyph3x5(char c) {
   static const uint8_t G_SPACE[5] = {0, 0, 0, 0, 0};
   static const uint8_t G_DIGITS[10][5] = {
@@ -366,10 +280,11 @@ inline const uint8_t* glyph3x5(char c) {
     {0b101, 0b101, 0b010, 0b010, 0b010}, // Y
     {0b111, 0b001, 0b010, 0b100, 0b111}, // Z
   };
-  static const uint8_t G_COLON[5] = {0b000, 0b010, 0b000, 0b010, 0b000};
-  static const uint8_t G_DASH[5]  = {0b000, 0b000, 0b111, 0b000, 0b000};
-  static const uint8_t G_DOT[5]   = {0b000, 0b000, 0b000, 0b000, 0b010};
-  static const uint8_t G_SLASH[5] = {0b001, 0b001, 0b010, 0b100, 0b100};
+  static const uint8_t G_COLON[5]  = {0b000, 0b010, 0b000, 0b010, 0b000};
+  static const uint8_t G_DASH[5]   = {0b000, 0b000, 0b111, 0b000, 0b000};
+  static const uint8_t G_DOT[5]    = {0b000, 0b000, 0b000, 0b000, 0b010};
+  static const uint8_t G_SLASH[5]  = {0b001, 0b001, 0b010, 0b100, 0b100};
+  static const uint8_t G_DEGREE[5] = {0b010, 0b101, 0b010, 0b000, 0b000};
 
   if (c >= 'a' && c <= 'z') c = c - 'a' + 'A';
   if (c >= '0' && c <= '9') return G_DIGITS[c - '0'];
@@ -378,10 +293,20 @@ inline const uint8_t* glyph3x5(char c) {
   if (c == '-') return G_DASH;
   if (c == '.') return G_DOT;
   if (c == '/') return G_SLASH;
+  if (c == '^') return G_DEGREE;
   return G_SPACE;
 }
 
-inline void drawText3x5(MatrixPanel_I2S_DMA* dma, const char* text, int x, int y, Rgb8 col) {
+inline void drawText3x5(
+  MatrixPanel_I2S_DMA* dma,
+  const char* text,
+  int x,
+  int y,
+  Rgb8 col,
+  bool shadow = false,
+  int minX = 0,
+  int maxX = 63
+) {
   int cx = x;
   for (size_t i = 0; text[i] != '\0'; i++) {
     const uint8_t* g = glyph3x5(text[i]);
@@ -391,7 +316,13 @@ inline void drawText3x5(MatrixPanel_I2S_DMA* dma, const char* text, int x, int y
         if (bits & (1 << (2 - bit))) {
           int px = cx + bit;
           int py = y + row;
-          if (px >= 0 && px < 64 && py >= 0 && py < 64) {
+          if (shadow) {
+            int sx = px + 1, sy = py + 1;
+            if (sx >= minX && sx <= maxX && sy >= 0 && sy < 64) {
+              dma->drawPixelRGB888(sx, sy, 0, 0, 0);
+            }
+          }
+          if (px >= minX && px <= maxX && py >= 0 && py < 64) {
             dma->drawPixelRGB888(px, py, col.r, col.g, col.b);
           }
         }
@@ -401,26 +332,303 @@ inline void drawText3x5(MatrixPanel_I2S_DMA* dma, const char* text, int x, int y
   }
 }
 
-inline void renderMta(MatrixPanel_I2S_DMA* dma, const LightboxState& st) {
+inline int drawClockTime5x7x2(
+  MatrixPanel_I2S_DMA* dma,
+  const char* timeStr,
+  int x,
+  int y,
+  Rgb8 col
+) {
+  static const uint8_t D5X7[10][7] = {
+    {0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110}, // 0
+    {0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110}, // 1
+    {0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111}, // 2
+    {0b01110, 0b10001, 0b00001, 0b00110, 0b00001, 0b10001, 0b01110}, // 3
+    {0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010}, // 4
+    {0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110}, // 5
+    {0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110}, // 6
+    {0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000}, // 7
+    {0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110}, // 8
+    {0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100}, // 9
+  };
+
+  int cx = x;
+  uint16_t c565 = dma->color565(col.r, col.g, col.b);
+  uint16_t black = dma->color565(0, 0, 0);
+
+  for (size_t i = 0; timeStr[i] != '\0'; i++) {
+    char ch = timeStr[i];
+    if (ch == ':' || ch == ' ') {
+      if (ch == ':') {
+        dma->fillRect(cx + 1, y + 4, 2, 2, black);
+        dma->fillRect(cx + 1, y + 10, 2, 2, black);
+        dma->fillRect(cx, y + 3, 2, 2, c565);
+        dma->fillRect(cx, y + 9, 2, 2, c565);
+      }
+      cx += 4; // compact 2px colon + 2px spacing
+      continue;
+    }
+    if (ch >= '0' && ch <= '9') {
+      const uint8_t* g = D5X7[ch - '0'];
+      // Shadow pass
+      for (int r = 0; r < 7; r++) {
+        for (int b = 0; b < 5; b++) {
+          if (g[r] & (1 << (4 - b))) {
+            dma->fillRect(cx + b * 2 + 1, y + r * 2 + 1, 2, 2, black);
+          }
+        }
+      }
+      // Foreground pass
+      for (int r = 0; r < 7; r++) {
+        for (int b = 0; b < 5; b++) {
+          if (g[r] & (1 << (4 - b))) {
+            dma->fillRect(cx + b * 2, y + r * 2, 2, 2, c565);
+          }
+        }
+      }
+      cx += 12; // 10px glyph + 2px spacing
+    }
+  }
+  return cx - 2; // right edge of last drawn pixel
+}
+
+inline void renderAlbumEq(
+  MatrixPanel_I2S_DMA* dma,
+  const LightboxState& st,
+  const AudioState& audio,
+  float t,
+  const uint16_t* albumArt565 = nullptr
+) {
+  static float peakHold[16] = {0};
+
+  if (st.hasAlbumArt && albumArt565 != nullptr && st.spotifyPlaying) {
+    // Render real 64x64 Spotify album cover with subtle beat glow & bottom EQ contrast fade
+    float beatLift = 1.0f + audio.beatDecay * 0.14f;
+    for (int y = 0; y < 64; y++) {
+      // Smoothly dim bottom 22px so live EQ bars pop crisply over the cover art
+      float rowDim = (y >= 42) ? (1.0f - ((y - 42) / 22.0f) * 0.72f) : beatLift;
+      for (int x = 0; x < 64; x++) {
+        uint16_t p = albumArt565[y * 64 + x];
+        uint8_t r = ((p >> 11) & 0x1F) << 3;
+        uint8_t g = ((p >> 5) & 0x3F) << 2;
+        uint8_t b = (p & 0x1F) << 3;
+        dma->drawPixelRGB888(
+          x, y,
+          min(255.0f, r * rowDim),
+          min(255.0f, g * rowDim),
+          min(255.0f, b * rowDim)
+        );
+      }
+    }
+
+    // Bottom 16-band live EQ bars + crisp white peak-hold caps over the album art
+    for (int b = 0; b < 16; b++) {
+      int barH = static_cast<int>(constrain(audio.bands[b], 0.0f, 1.0f) * 20.0f);
+      if (barH >= peakHold[b]) peakHold[b] = barH;
+      else peakHold[b] = max(0.0f, peakHold[b] - 0.32f);
+
+      int x0 = b * 4;
+      for (int h = 0; h < barH; h++) {
+        Rgb8 c = samplePalette3(st.palette, 0.35f + (h / 20.0f) * 0.65f);
+        dma->drawFastHLine(x0, 62 - h, 3, dma->color565(c.r, c.g, c.b));
+      }
+      int py = max(42, static_cast<int>(62 - peakHold[b]));
+      if (peakHold[b] > 0.5f) {
+        dma->drawFastHLine(x0, py, 3, dma->color565(255, 255, 255));
+      }
+    }
+    return;
+  }
+
+  // Fallback when no Spotify album art is active: vibrant aura + title + 16-band EQ
+  for (int y = 0; y < 28; y++) {
+    float ny = y / 28.0f;
+    for (int x = 0; x < 64; x++) {
+      float nx = x / 64.0f;
+      float shimmer = sinf(nx * 5.0f + t * 1.2f + ny * 2.0f) * 0.12f;
+      Rgb8 c = samplePalette3(st.palette, constrain(nx * 0.65f + ny * 0.35f + shimmer, 0.0f, 1.0f));
+      float k = 0.28f + audio.beatDecay * 0.18f;
+      dma->drawPixelRGB888(x, y, c.r * k, c.g * k, c.b * k);
+    }
+  }
+
+  dma->fillRect(0, 28, 64, 36, dma->color565(st.palette[0].r / 7, st.palette[0].g / 7, st.palette[0].b / 7));
+  dma->drawFastHLine(0, 28, 64, dma->color565(st.palette[1].r / 2, st.palette[1].g / 2, st.palette[1].b / 2));
+
+  String line1 = st.spotifyTitle.length() > 0 ? st.spotifyTitle : String("LIVE MUSIC");
+  String line2 = st.spotifyArtist.length() > 0 ? st.spotifyArtist : String("ROOM AUDIO FFT");
+  line1.toUpperCase();
+  line2.toUpperCase();
+
+  dma->setTextWrap(false);
+  dma->setTextSize(1);
+
+  auto drawMarquee = [&](const String& txt, int y, Rgb8 col, float speedPx) {
+    int w = txt.length() * 6;
+    int x = (w <= 60) ? (64 - w) / 2 : (64 - static_cast<int>(fmodf(t * speedPx, static_cast<float>(w + 68))));
+    dma->setTextColor(dma->color565(0, 0, 0));
+    dma->setCursor(x + 1, y + 1);
+    dma->print(txt);
+    dma->setTextColor(dma->color565(col.r, col.g, col.b));
+    dma->setCursor(x, y);
+    dma->print(txt);
+  };
+
+  drawMarquee(line1, 5, {255, 255, 255}, 18.0f);
+  drawMarquee(line2, 16, st.palette[2], 14.0f);
+
+  for (int b = 0; b < 16; b++) {
+    int barH = static_cast<int>(constrain(audio.bands[b], 0.0f, 1.0f) * 32.0f);
+    if (barH >= peakHold[b]) peakHold[b] = barH;
+    else peakHold[b] = max(0.0f, peakHold[b] - 0.35f);
+
+    int x0 = b * 4;
+    for (int h = 0; h < barH; h++) {
+      Rgb8 c = samplePalette3(st.palette, 0.2f + (h / 32.0f) * 0.8f);
+      dma->drawFastHLine(x0, 62 - h, 3, dma->color565(c.r, c.g, c.b));
+    }
+    int py = max(30, static_cast<int>(62 - peakHold[b]));
+    dma->drawFastHLine(x0, py, 3, dma->color565(255, 255, 255));
+  }
+}
+
+inline void renderClock(MatrixPanel_I2S_DMA* dma, const LightboxState& st, float t) {
+  struct tm timeinfo;
+  bool hasTime = getLocalTime(&timeinfo, 5);
+
+  if (st.clockStyle == "analog_glow" && hasTime) {
+    renderGradient(dma, st, t * 0.4f);
+    // Subtle dark vignette for analog hands
+    for (int y = 0; y < 64; y++) {
+      for (int x = 0; x < 64; x++) {
+        // Leave gradient subtle by overlaying darkened center
+        float d = hypotf(x - 31.5f, y - 31.5f);
+        if (d < 29.0f) {
+          dma->drawPixelRGB888(x, y, st.palette[0].r / 5, st.palette[0].g / 5, st.palette[0].b / 5);
+        }
+      }
+    }
+    for (int h = 0; h < 12; h++) {
+      float a = (h / 12.0f) * 6.28318f - 1.5708f;
+      float r = (h % 3 == 0) ? 25.0f : 26.0f;
+      int hx = static_cast<int>(roundf(31.5f + cosf(a) * r));
+      int hy = static_cast<int>(roundf(31.5f + sinf(a) * r));
+      dma->drawPixelRGB888(hx, hy, st.palette[2].r, st.palette[2].g, st.palette[2].b);
+    }
+    auto drawHand = [&](float ang, float len, Rgb8 c) {
+      for (float r = 0; r <= len; r += 0.7f) {
+        int px = static_cast<int>(roundf(31.5f + cosf(ang) * r));
+        int py = static_cast<int>(roundf(31.5f + sinf(ang) * r));
+        dma->drawPixelRGB888(px, py, c.r, c.g, c.b);
+      }
+    };
+    float secA = (timeinfo.tm_sec / 60.0f) * 6.28318f - 1.5708f;
+    float minA = ((timeinfo.tm_min + timeinfo.tm_sec / 60.0f) / 60.0f) * 6.28318f - 1.5708f;
+    float hrA = (((timeinfo.tm_hour % 12) + timeinfo.tm_min / 60.0f) / 12.0f) * 6.28318f - 1.5708f;
+    drawHand(hrA, 14.0f, {255, 255, 255});
+    drawHand(minA, 21.0f, st.palette[2]);
+    drawHand(secA, 23.0f, st.palette[1]);
+    dma->fillCircle(32, 32, 2, dma->color565(255, 255, 255));
+    return;
+  }
+
+  // Digital clock backdrop
+  if (st.clockStyle == "bold_center") {
+    for (int y = 0; y < 64; y++) {
+      float k = 0.16f + (y / 64.0f) * 0.14f;
+      dma->drawFastHLine(0, y, 64, dma->color565(st.palette[0].r * k, st.palette[0].g * k, st.palette[0].b * k));
+    }
+  } else {
+    renderWaves(dma, st, t * 0.55f, 0.42f);
+  }
+
+  if (!hasTime) {
+    drawText3x5(dma, "SYNCING", 18, 26, {255, 255, 255}, true);
+    drawText3x5(dma, "CLOCK..", 18, 34, st.palette[2], true);
+    return;
+  }
+
+  int rawHr = timeinfo.tm_hour;
+  int dispHr = st.clock24h ? rawHr : (rawHr % 12 ? rawHr % 12 : 12);
+  char colon = ((millis() / 1000) % 2 == 0) ? ':' : ' ';
+  char timeBuf[8];
+  if (st.clock24h) {
+    snprintf(timeBuf, sizeof(timeBuf), "%02d%c%02d", dispHr, colon, timeinfo.tm_min);
+  } else {
+    snprintf(timeBuf, sizeof(timeBuf), "%d%c%02d", dispHr, colon, timeinfo.tm_min);
+  }
+
+  int timeW = (strlen(timeBuf) == 4) ? 38 : 50;
+  int ampmExtra = st.clock24h ? 0 : 9; // 2px gap + 7px "AM"/"PM"
+  int totalW = timeW + ampmExtra;
+  int startX = max(2, (64 - totalW) / 2);
+  int startY = (st.clockStyle == "ambient_split") ? 11 : 16;
+
+  int rightEdge = drawClockTime5x7x2(dma, timeBuf, startX, startY, {255, 255, 255});
+
+  // Crisp AM / PM indicator in 12h mode (zero overlap even for 10:47 PM)
+  if (!st.clock24h) {
+    const char* ampm = (rawHr >= 12) ? "PM" : "AM";
+    int ax = min(56, rightEdge + 3);
+    drawText3x5(dma, ampm, ax, startY + 9, st.palette[2], true);
+  }
+
+  // Day + Date bar (e.g. "THU DEC 10")
+  static const char* DAYS[7] = {"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"};
+  static const char* MONTHS[12] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
+  char dateBuf[16];
+  snprintf(dateBuf, sizeof(dateBuf), "%s %s %d",
+           DAYS[constrain(timeinfo.tm_wday, 0, 6)],
+           MONTHS[constrain(timeinfo.tm_mon, 0, 11)],
+           timeinfo.tm_mday);
+  int dateW = strlen(dateBuf) * 4 - 1;
+  int dateX = max(2, (64 - dateW) / 2);
+  drawText3x5(dma, dateBuf, dateX, startY + 20, st.palette[2], true);
+
+  // Live onboard SHTC3 indoor room temperature readout ("72°F HOME")
+  if (st.showIndoorTemp && st.hasIndoorTemp) {
+    char tempBuf[16];
+    snprintf(tempBuf, sizeof(tempBuf), "%d^F HOME", static_cast<int>(roundf(st.indoorTempF)));
+    int tempW = strlen(tempBuf) * 4 - 1;
+    int tempX = max(2, (64 - tempW) / 2);
+    drawText3x5(dma, tempBuf, tempX, 54, {205, 215, 228}, true);
+  }
+}
+
+inline void renderMta(MatrixPanel_I2S_DMA* dma, const LightboxState& st, float t) {
   // Deep transit-sign obsidian background + header bar
   dma->fillScreenRGB888(5, 6, 9);
   dma->fillRect(0, 0, 64, 9, dma->color565(18, 20, 28));
   dma->drawFastHLine(0, 9, 64, dma->color565(120, 90, 20));
 
-  // Header left: short station name (max 10 chars in crisp 3x5 font = 39px)
+  // Header left: Auto-scrolling station name clipped cleanly inside x=1..42
   String hdr = st.mtaStationName.length() > 0 ? st.mtaStationName : String("NYC MTA");
-  int dashIdx = hdr.indexOf('-');
-  if (dashIdx > 0 && dashIdx <= 10) hdr = hdr.substring(0, dashIdx);
-  if (hdr.length() > 10) hdr = hdr.substring(0, 10);
+  hdr.toUpperCase();
   hdr.trim();
-  drawText3x5(dma, hdr.c_str(), 2, 2, {251, 191, 36});
+  int hdrW = hdr.length() * 4 - 1;
+  const int hdrMaxW = 41; // x=1..42 leaves clean gap before clock at x=45..62
+  int hdrX = 2;
+  if (hdrW > hdrMaxW) {
+    int overflow = hdrW - hdrMaxW + 4;
+    float scrollSec = overflow / 12.0f;
+    float cycle = 1.6f + scrollSec + 1.4f;
+    float phase = fmodf(t, cycle);
+    int offset = 0;
+    if (phase > 1.6f) {
+      float p = min(scrollSec, phase - 1.6f);
+      offset = static_cast<int>(p * 12.0f);
+    }
+    hdrX = 2 - offset;
+  }
+  drawText3x5(dma, hdr.c_str(), hdrX, 2, {251, 191, 36}, false, 1, 42);
 
   // Header right: compact live clock (H:MM, right-aligned to x=62)
   struct tm timeinfo;
   if (getLocalTime(&timeinfo, 5)) {
     int hr = st.clock24h ? timeinfo.tm_hour : (timeinfo.tm_hour % 12 ? timeinfo.tm_hour % 12 : 12);
     char clk[8];
-    snprintf(clk, sizeof(clk), "%d:%02d", hr, timeinfo.tm_min);
+    if (st.clock24h) snprintf(clk, sizeof(clk), "%02d:%02d", hr, timeinfo.tm_min);
+    else snprintf(clk, sizeof(clk), "%d:%02d", hr, timeinfo.tm_min);
     int clkW = strlen(clk) * 4 - 1;
     drawText3x5(dma, clk, 62 - clkW, 2, {175, 188, 205});
   }
@@ -431,33 +639,47 @@ inline void renderMta(MatrixPanel_I2S_DMA* dma, const LightboxState& st) {
     return;
   }
 
-  // Up to 4 spacious arrival rows (13px pitch, 14-18px gap before right-aligned ETA)
+  dma->setTextWrap(false);
+  dma->setTextSize(1);
+
+  // Up to 4 spacious arrival rows (13px pitch)
   for (int i = 0; i < st.mtaCount && i < 4; i++) {
     const MtaRow& row = st.mtaRows[i];
-    int y = 12 + i * 13;
+    int y = 11 + i * 13;
 
-    // Circular MTA route bullet (9x9px, radius 4) + centered 3x5 glyph
-    dma->fillCircle(6, y + 4, 4, dma->color565(row.color.r, row.color.g, row.color.b));
+    // Anti-bloom yellow fill: darken light bullets with dark text (N/Q/R/W) so black 5x7 letters stay razor sharp
+    bool darkGlyph = (row.textColor.r < 40 && row.textColor.g < 40 && row.textColor.b < 40);
+    float fillScale = darkGlyph ? 0.68f : 0.90f;
+    uint16_t bulletCol = dma->color565(
+      static_cast<uint8_t>(row.color.r * fillScale),
+      static_cast<uint8_t>(row.color.g * fillScale),
+      static_cast<uint8_t>(row.color.b * fillScale)
+    );
+
+    // Bigger 11x11 circular MTA route bullet (radius 5) + unmistakable 5x7 route glyph
+    dma->fillCircle(6, y + 5, 5, bulletCol);
     char routeCh[2] = { row.route[0] ? row.route[0] : '?', '\0' };
-    drawText3x5(dma, routeCh, 5, y + 2, row.textColor);
+    dma->setTextColor(dma->color565(row.textColor.r, row.textColor.g, row.textColor.b));
+    dma->setCursor(4, y + 2);
+    dma->print(routeCh);
 
-    // Direction label (MANHTN / BKLYN / UPTOWN / DOWNTN, max 7 chars -> x=14..41)
+    // Clean short direction label (MAN / BKLYN / UPTOWN / DOWNTN -> generous breathing room)
     char shortDest[8];
     strncpy(shortDest, row.dest, 7);
     shortDest[7] = '\0';
-    drawText3x5(dma, shortDest, 14, y + 2, {238, 242, 248});
+    drawText3x5(dma, shortDest, 15, y + 3, {238, 242, 248});
 
-    // Right-aligned ETA ending cleanly at x=62 (zero overlap/clipping)
+    // Right-aligned ETA ending cleanly at x=62
     char eta[8];
     if (row.minutes <= 0) strcpy(eta, "NOW");
     else snprintf(eta, sizeof(eta), "%dM", min(row.minutes, 99));
     int etaW = strlen(eta) * 4 - 1;
     Rgb8 etaCol = (row.minutes <= 2) ? Rgb8{52, 211, 153} : Rgb8{251, 191, 36};
-    drawText3x5(dma, eta, 62 - etaW, y + 2, etaCol);
+    drawText3x5(dma, eta, 62 - etaW, y + 3, etaCol);
 
     // Subtle row divider
     if (i < min(st.mtaCount, 4) - 1) {
-      dma->drawFastHLine(2, y + 11, 60, dma->color565(32, 37, 48));
+      dma->drawFastHLine(2, y + 12, 60, dma->color565(30, 35, 46));
     }
   }
 }

@@ -20,6 +20,10 @@
         "function": "spotifyExchange"
       },
       {
+        "source": "/api/albumArt",
+        "function": "albumArt"
+      },
+      {
         "source": "/api/voice",
         "function": "voiceIntent"
       },
