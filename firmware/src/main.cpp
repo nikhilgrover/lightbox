@@ -35,14 +35,23 @@ void fetchAlbumArtIfNeeded(const String& trackId) {
   if (WiFi.status() != WL_CONNECTED) return;
 
   String artUrl = runtimeCfg.syncUrl;
-  artUrl.replace("/api/deviceSync", "/api/albumArt");
-  if (artUrl == runtimeCfg.syncUrl) return;
+  int apiIdx = artUrl.indexOf("/api/");
+  int qIdx = artUrl.indexOf('?');
+  if (apiIdx >= 0) {
+    String query = (qIdx >= 0) ? artUrl.substring(qIdx) : String("");
+    artUrl = artUrl.substring(0, apiIdx) + "/api/albumArt" + query;
+  } else {
+    artUrl = "https://nikhil-lightbox.web.app/api/albumArt?deviceId=living-room-lightbox";
+  }
 
   WiFiClientSecure client;
   client.setInsecure();
   HTTPClient http;
-  http.setTimeout(6000);
-  if (!http.begin(client, artUrl)) return;
+  http.setTimeout(8000);
+  if (!http.begin(client, artUrl)) {
+    Serial.printf("[Lightbox] AlbumArt begin() failed for %s\n", artUrl.c_str());
+    return;
+  }
   if (runtimeCfg.apiKey.length() > 0) {
     http.addHeader("x-device-key", runtimeCfg.apiKey);
   }
@@ -56,16 +65,14 @@ void fetchAlbumArtIfNeeded(const String& trackId) {
     size_t got = 0;
     unsigned long startMs = millis();
 
-    while (got < want && millis() - startMs < 5000) {
-      int avail = stream->available();
-      if (avail > 0) {
-        size_t chunk = min<size_t>(static_cast<size_t>(avail), want - got);
-        int n = stream->readBytes(dst + got, chunk);
-        if (n > 0) got += static_cast<size_t>(n);
-      } else if (!stream->connected()) {
+    while (got < want && millis() - startMs < 7000) {
+      int n = stream->read(dst + got, want - got);
+      if (n > 0) {
+        got += static_cast<size_t>(n);
+      } else if (!stream->connected() && stream->available() <= 0) {
         break;
       } else {
-        delay(2);
+        delay(5);
       }
     }
 
@@ -74,9 +81,14 @@ void fetchAlbumArtIfNeeded(const String& trackId) {
       gState.hasAlbumArt = true;
       gLoadedAlbumTrackId = trackId;
       xSemaphoreGive(stateMutex);
-      Serial.printf("[Lightbox] Loaded 64x64 album art (%u bytes) for track %s\n",
+      Serial.printf("[Lightbox] Loaded 64x64 album art (%u bytes) for %s\n",
                     static_cast<unsigned>(got), trackId.c_str());
+    } else {
+      Serial.printf("[Lightbox] AlbumArt incomplete (%u/%u bytes)\n",
+                    static_cast<unsigned>(got), static_cast<unsigned>(want));
     }
+  } else {
+    Serial.printf("[Lightbox] AlbumArt HTTP %d (%s)\n", code, artUrl.c_str());
   }
   http.end();
 }

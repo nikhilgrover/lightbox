@@ -94,18 +94,33 @@ async function extractPaletteFromJpegUrl(
       }
     }
 
-    const bgR = darkCount > 0 ? (darkR / darkCount) * 0.65 : bestVibrant.r * 0.18;
-    const bgG = darkCount > 0 ? (darkG / darkCount) * 0.65 : bestVibrant.g * 0.18;
-    const bgB = darkCount > 0 ? (darkB / darkCount) * 0.65 : bestVibrant.b * 0.18;
+    // Lift dark/moody album covers so LED matrix waves & EQ bars always stay vivid
+    const liftToMinPeak = (r: number, g: number, b: number, minPeak: number): [number, number, number] => {
+      const peak = Math.max(r, g, b);
+      if (peak < 18) {
+        // Near-black cover fallback: tasteful warm-cyan LED accent
+        return minPeak > 190 ? [251, 191, 36] : [56, 189, 248];
+      }
+      if (peak >= minPeak) return [r, g, b];
+      const scale = minPeak / peak;
+      return [
+        Math.min(255, r * scale),
+        Math.min(255, g * scale),
+        Math.min(255, b * scale),
+      ];
+    };
+
+    const [midR, midG, midB] = liftToMinPeak(bestVibrant.r, bestVibrant.g, bestVibrant.b, 165);
+    const [hiR, hiG, hiB] = liftToMinPeak(bestHighlight.r, bestHighlight.g, bestHighlight.b, 235);
+
+    const bgR = darkCount > 0 ? (darkR / darkCount) * 0.65 : midR * 0.18;
+    const bgG = darkCount > 0 ? (darkG / darkCount) * 0.65 : midG * 0.18;
+    const bgB = darkCount > 0 ? (darkB / darkCount) * 0.65 : midB * 0.18;
 
     const palette: [string, string, string] = [
       rgbToHex(bgR, bgG, bgB),
-      rgbToHex(bestVibrant.r, bestVibrant.g, bestVibrant.b),
-      rgbToHex(
-        Math.min(255, bestHighlight.r * 1.12),
-        Math.min(255, bestHighlight.g * 1.12),
-        Math.min(255, bestHighlight.b * 1.12)
-      ),
+      rgbToHex(midR, midG, midB),
+      rgbToHex(hiR, hiG, hiB),
     ];
 
     if (paletteCache.size >= 100) {
