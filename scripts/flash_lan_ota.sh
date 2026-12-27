@@ -15,10 +15,10 @@ fi
 
 echo "Flashing Lightbox wirelessly over LAN to $TARGET_HOST..."
 if [[ -n "$OTA_AUTH" ]]; then
-  pio run -d "$ROOT_DIR/firmware" -e waveshare-esp32-s3-matrix-ota \
-    --target upload \
-    --upload-port "$TARGET_HOST" \
-    --upload-flags="--auth=$OTA_AUTH"
+  PLATFORMIO_UPLOAD_FLAGS="--auth=$OTA_AUTH" \
+    pio run -d "$ROOT_DIR/firmware" -e waveshare-esp32-s3-matrix-ota \
+      --target upload \
+      --upload-port "$TARGET_HOST"
 else
   pio run -d "$ROOT_DIR/firmware" -e waveshare-esp32-s3-matrix-ota \
     --target upload \
