@@ -522,6 +522,7 @@ void setup() {
   Serial.printf("[Lightbox] Wi-Fi done (status=%d, IP=%s, fw=%s). Launching 60 FPS loop!\n",
                 WiFi.status(), WiFi.localIP().toString().c_str(), LIGHTBOX_FW_VERSION);
   if (WiFi.status() == WL_CONNECTED) {
+    WiFi.setSleep(false); // Prevent Wi-Fi modem sleep jitter during OTA & TLS sync
     otaManager.beginLanOta(dma_display, runtimeCfg.apiKey, "lightbox");
   }
   configTzTime(runtimeCfg.posixTz.c_str(), "pool.ntp.org", "time.nist.gov");

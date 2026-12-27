@@ -81,13 +81,14 @@ public:
     ay_ = ay_ * 0.80f + y * 0.20f;
     az_ = az_ * 0.80f + z * 0.20f;
 
-    // 1. Auto-orientation with hysteresis (ignore when lying flat face-up/down on a table)
+    // 1. Auto-orientation with hysteresis (calibrated for Waveshare SKU 34422 mounted on HUB75 IN:
+    //    upright 0 deg -> gravity along +X (~+1.0g); ignore when lying flat face-up/down on a desk)
     if (fabsf(az_) < 0.72f) {
       int cand = -1;
-      if (ay_ < -0.65f && fabsf(ax_) < 0.48f)      cand = 0; // Upright (normal)
-      else if (ax_ > 0.65f && fabsf(ay_) < 0.48f)  cand = 1; // Rotated 90° CW
-      else if (ay_ > 0.65f && fabsf(ax_) < 0.48f)  cand = 2; // Upside-down 180°
-      else if (ax_ < -0.65f && fabsf(ay_) < 0.48f) cand = 3; // Rotated 270° CW
+      if (ax_ > 0.65f && fabsf(ay_) < 0.48f)       cand = 0; // Upright (0 deg)
+      else if (ay_ > 0.65f && fabsf(ax_) < 0.48f)  cand = 1; // Rotated 90 deg
+      else if (ax_ < -0.65f && fabsf(ay_) < 0.48f) cand = 2; // Upside-down (180 deg)
+      else if (ay_ < -0.65f && fabsf(ax_) < 0.48f) cand = 3; // Rotated 270 deg
 
       if (cand >= 0 && cand != stableRot_) {
         if (cand != pendingRot_) {

@@ -1,8 +1,8 @@
 {
-  "version": "1.2.0",
+  "version": "1.2.1",
   "url": "https://nikhil-lightbox.web.app/firmware/latest.bin",
-  "size": 1361216,
-  "sha256": "b363973522a78b467c7eb5f356df42b64c5cda88fd5d0d6ec6b642f2d21d49e3",
-  "notes": "Phase B: QMI8658 IMU auto-rotate & double-tap cycle + PCF85063 hardware RTC",
-  "publishedAt": "2026-12-27T22:48:16Z"
+  "size": 1361392,
+  "sha256": "0a55295f60a57872189849117c9b5cf3364867009009ec6dc5e7158f8d8fb6d5",
+  "notes": "Phase B calibrated IMU orientation and WiFi low-latency OTA",
+  "publishedAt": "2026-12-27T23:00:22Z"
 }
