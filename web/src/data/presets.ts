@@ -85,6 +85,8 @@ export const DEFAULT_CONFIG: LightboxConfig = {
   clockStyle: 'minimal_wave',
   clock24h: false,
   showIndoorTemp: true,
+  rotationMode: '0',
+  tapToCycle: true,
   text: {
     message: 'WELCOME HOME',
     scrolling: true,

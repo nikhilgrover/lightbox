@@ -1,8 +1,8 @@
 {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "url": "https://nikhil-lightbox.web.app/firmware/latest.bin",
-  "size": 1354944,
-  "sha256": "d65d26a312e18103cf4f7c62ae7811bc4c91601493d9fa85f2a43b4a7162ea31",
-  "notes": "Hybrid LAN + Cloud OTA, Album Art title + pause fix",
-  "publishedAt": "2026-12-27T19:39:32Z"
+  "size": 1361216,
+  "sha256": "b363973522a78b467c7eb5f356df42b64c5cda88fd5d0d6ec6b642f2d21d49e3",
+  "notes": "Phase B: QMI8658 IMU auto-rotate & double-tap cycle + PCF85063 hardware RTC",
+  "publishedAt": "2026-12-27T22:48:16Z"
 }

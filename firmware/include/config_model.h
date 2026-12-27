@@ -2,7 +2,7 @@
 #include <Arduino.h>
 
 #ifndef LIGHTBOX_FW_VERSION
-  #define LIGHTBOX_FW_VERSION "1.1.0"
+  #define LIGHTBOX_FW_VERSION "1.2.0"
 #endif
 
 struct Rgb8 {
@@ -81,6 +81,10 @@ struct LightboxState {
   String mtaStationName = "NYC MTA";
   int mtaCount = 0;
   MtaRow mtaRows[4];
+
+  // Hardware sensor preferences (QMI8658 IMU + PCF85063 RTC)
+  String rotationMode = "0";      // "auto" | "0" | "90" | "180" | "270"
+  bool tapToCycle = true;
 
   // Pending Cloud Pull OTA request (delivered via /api/deviceSync)
   String pendingOtaVersion = "";

@@ -43,16 +43,20 @@ export const deviceSync = onRequest({ cors: true }, async (req, res) => {
           palette: ['#03256c', '#06b6d4', '#a5f3fc'],
         };
 
-    // Track reported firmware version, LAN IP, and onboard SHTC3 sensor readings (throttled writes)
+    // Track reported firmware version, LAN IP, and onboard sensors (SHTC3 / PCF85063 / QMI8658)
     const reportedFw = typeof req.query.fw === 'string' ? req.query.fw.slice(0, 24) : '';
     const reportedIp = typeof req.query.ip === 'string' ? req.query.ip.slice(0, 32) : '';
     const reportedTemp = req.query.temp !== undefined ? Number(req.query.temp) : NaN;
     const reportedHum = req.query.hum !== undefined ? Number(req.query.hum) : NaN;
+    const reportedRtc = typeof req.query.rtc === 'string' ? req.query.rtc === '1' : undefined;
+    const reportedRot = req.query.rot !== undefined ? Number(req.query.rot) : NaN;
+    const reportedImu = typeof req.query.imu === 'string' ? req.query.imu.slice(0, 32) : '';
 
     const prevStatus = (config.deviceStatus as {
       fwVersion?: string;
       localIp?: string;
       lastSeen?: number;
+      rotationDeg?: number;
     }) || {};
     const otaReq = config.otaRequest as
       | { targetVersion?: string; url?: string; sha256?: string; requestedAt?: number }
@@ -65,6 +69,7 @@ export const deviceSync = onRequest({ cors: true }, async (req, res) => {
       (otaCompleted ||
         reportedFw !== prevStatus.fwVersion ||
         reportedIp !== prevStatus.localIp ||
+        (Number.isFinite(reportedRot) && reportedRot !== prevStatus.rotationDeg) ||
         nowMs - (prevStatus.lastSeen || 0) >= 30_000);
 
     if (shouldWriteStatus) {
@@ -74,6 +79,9 @@ export const deviceSync = onRequest({ cors: true }, async (req, res) => {
           localIp: reportedIp || prevStatus.localIp || '',
           ...(Number.isFinite(reportedTemp) ? { indoorTempF: reportedTemp } : {}),
           ...(Number.isFinite(reportedHum) ? { indoorHumidity: reportedHum } : {}),
+          ...(reportedRtc !== undefined ? { rtcSynced: reportedRtc } : {}),
+          ...(Number.isFinite(reportedRot) ? { rotationDeg: reportedRot } : {}),
+          ...(reportedImu ? { imuVector: reportedImu } : {}),
           lastSeen: nowMs,
         },
       };

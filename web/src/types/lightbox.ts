@@ -79,6 +79,8 @@ export interface LightboxConfig {
   clockStyle: ClockStyle;
   clock24h: boolean;
   showIndoorTemp: boolean;
+  rotationMode?: 'auto' | '0' | '90' | '180' | '270';
+  tapToCycle?: boolean;
   text: TextConfig;
   mta: MtaConfig;
   schedule: ScheduleConfig;
@@ -133,6 +135,9 @@ export interface DeviceTelemetry {
   localIp?: string;
   indoorTempF?: number;
   indoorHumidity?: number;
+  rtcSynced?: boolean;
+  rotationDeg?: number;
+  imuVector?: string;
   lastSeen?: number;
 }
 

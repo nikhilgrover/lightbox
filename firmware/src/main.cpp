@@ -10,6 +10,8 @@
 #include "shaders.h"
 #include "audio_dsp.h"
 #include "shtc3.h"
+#include "pcf85063.h"
+#include "qmi8658.h"
 #include "ota_manager.h"
 #include "wifi_portal.h"
 
@@ -22,6 +24,8 @@
 MatrixPanel_I2S_DMA* dma_display = nullptr;
 AudioDsp audioDsp;
 Shtc3Sensor shtc3;
+Pcf85063Rtc hwRtc;
+Qmi8658Imu imu;
 LightboxOtaManager otaManager;
 LightboxWiFiPortal wifiPortal;
 RuntimeDeviceConfig runtimeCfg;
@@ -31,6 +35,49 @@ LightboxState gState;
 AudioState gAudio = {};
 uint16_t gAlbumArt565[64 * 64] = {0};
 String gLoadedAlbumTrackId = "";
+
+// Local double-tap quick-cycle state (automatically clears when web app applies a new config)
+int gTapCycleIdx = 0; // 0 = follow cloud config; 1..6 = local quick presets
+uint64_t gLastCloudUpdatedAt = 0;
+String gToastText = "";
+unsigned long gToastUntilMs = 0;
+uint8_t gActiveRotation = 0;
+
+void applyLocalTapPreset(LightboxState& st, int idx) {
+  switch (idx) {
+    case 1:
+      st.power = true; st.mode = "art"; st.artPattern = "waves";
+      st.palette[0] = {3, 37, 108}; st.palette[1] = {6, 182, 212}; st.palette[2] = {165, 243, 252};
+      gToastText = "WAVES";
+      break;
+    case 2:
+      st.power = true; st.mode = "art"; st.artPattern = "aurora";
+      st.palette[0] = {15, 23, 42}; st.palette[1] = {16, 185, 129}; st.palette[2] = {168, 85, 247};
+      gToastText = "AURORA";
+      break;
+    case 3:
+      st.power = true; st.mode = "art"; st.artPattern = "fireplace";
+      st.palette[0] = {41, 9, 2}; st.palette[1] = {220, 38, 38}; st.palette[2] = {251, 191, 36};
+      gToastText = "FIRE";
+      break;
+    case 4:
+      st.power = true; st.mode = "music"; st.musicStyle = "audio_waves";
+      gToastText = "MUSIC";
+      break;
+    case 5:
+      st.power = true; st.mode = "clock";
+      gToastText = "CLOCK";
+      break;
+    case 6:
+      st.power = true; st.mode = "mta";
+      gToastText = "NYC MTA";
+      break;
+    default:
+      gToastText = "WEB SYNC";
+      break;
+  }
+  gToastUntilMs = millis() + 1100;
+}
 
 void fetchAlbumArtIfNeeded(const String& trackId) {
   if (trackId.length() == 0 || trackId == gLoadedAlbumTrackId) return;
@@ -107,6 +154,13 @@ void syncFromFirebase() {
   reqUrl += (reqUrl.indexOf('?') >= 0) ? "&fw=" : "?fw=";
   reqUrl += LIGHTBOX_FW_VERSION;
   reqUrl += "&ip=" + WiFi.localIP().toString();
+  if (hwRtc.isReady()) {
+    reqUrl += hwRtc.isSynced() ? "&rtc=1" : "&rtc=0";
+  }
+  if (imu.isReady()) {
+    reqUrl += "&rot=" + String(gActiveRotation * 90);
+    reqUrl += "&imu=" + String(imu.ax(), 2) + "," + String(imu.ay(), 2) + "," + String(imu.az(), 2);
+  }
   if (xSemaphoreTake(stateMutex, 10)) {
     if (gState.hasIndoorTemp) {
       reqUrl += "&temp=" + String(gState.indoorTempF, 1);
@@ -135,30 +189,28 @@ void syncFromFirebase() {
     if (!err && xSemaphoreTake(stateMutex, portMAX_DELAY)) {
       JsonObject cfg = doc["config"];
       if (!cfg.isNull()) {
-        gState.power = cfg["power"] | gState.power;
-        gState.mode = String((const char*)(cfg["mode"] | "art"));
-        gState.artPattern = String((const char*)(cfg["artPattern"] | "waves"));
-        gState.musicStyle = String((const char*)(cfg["musicStyle"] | "audio_waves"));
-        gState.clockStyle = String((const char*)(cfg["clockStyle"] | "minimal_wave"));
-        gState.clock24h = cfg["clock24h"] | false;
-        gState.showIndoorTemp = cfg["showIndoorTemp"] | true;
+        uint64_t cloudUpdatedAt = cfg["updatedAt"] | 0ULL;
+        if (cloudUpdatedAt != 0 && cloudUpdatedAt != gLastCloudUpdatedAt) {
+          gLastCloudUpdatedAt = cloudUpdatedAt;
+          gTapCycleIdx = 0; // Fresh Apply from web app clears local double-tap override
+        }
+
+        // Always update hardware/sensor & non-scene settings
         gState.brightness = cfg["brightness"] | 68;
         gState.speed = cfg["speed"] | 1.0f;
         gState.scale = cfg["scale"] | 1.0f;
+        gState.clockStyle = String((const char*)(cfg["clockStyle"] | "minimal_wave"));
+        gState.clock24h = cfg["clock24h"] | false;
+        gState.showIndoorTemp = cfg["showIndoorTemp"] | true;
         gState.audioSensitivity = cfg["audioSensitivity"] | 1.15f;
         gState.useAlbumPalette = cfg["useAlbumPalette"] | true;
+        gState.rotationMode = String((const char*)(cfg["rotationMode"] | "0"));
+        gState.tapToCycle = cfg["tapToCycle"] | true;
         JsonObject sched = cfg["schedule"];
         if (!sched.isNull() && !sched["autoMusicOnSpotify"].isNull()) {
           gState.autoMusicOnSpotify = sched["autoMusicOnSpotify"] | true;
         } else {
           gState.autoMusicOnSpotify = cfg["autoMusicOnSpotify"] | true;
-        }
-
-        JsonArray pal = cfg["palette"];
-        if (pal.size() == 3) {
-          gState.palette[0] = parseHexRgb(pal[0], gState.palette[0]);
-          gState.palette[1] = parseHexRgb(pal[1], gState.palette[1]);
-          gState.palette[2] = parseHexRgb(pal[2], gState.palette[2]);
         }
 
         JsonObject mtaCfg = cfg["mta"];
@@ -176,6 +228,21 @@ void syncFromFirebase() {
           gState.textColorMode = String((const char*)(txt["colorMode"] | "palette"));
           gState.textColor = parseHexRgb(txt["color"] | "#fbbf24", gState.textColor);
           gState.textBackdrop = String((const char*)(txt["backdrop"] | "waves"));
+        }
+
+        // Only overwrite active mode/pattern/palette when NOT locally overridden by double-tap
+        if (gTapCycleIdx == 0) {
+          gState.power = cfg["power"] | gState.power;
+          gState.mode = String((const char*)(cfg["mode"] | "art"));
+          gState.artPattern = String((const char*)(cfg["artPattern"] | "waves"));
+          gState.musicStyle = String((const char*)(cfg["musicStyle"] | "audio_waves"));
+
+          JsonArray pal = cfg["palette"];
+          if (pal.size() == 3) {
+            gState.palette[0] = parseHexRgb(pal[0], gState.palette[0]);
+            gState.palette[1] = parseHexRgb(pal[1], gState.palette[1]);
+            gState.palette[2] = parseHexRgb(pal[2], gState.palette[2]);
+          }
         }
       }
 
@@ -239,12 +306,13 @@ void syncFromFirebase() {
   client.stop();
 }
 
-// Core 0 Task: Wi-Fi, Firebase Cloud Sync, SHTC3 Temp, BOOT Reset Check, and Room Audio FFT DSP
+// Core 0 Task: Wi-Fi, Firebase Cloud Sync, SHTC3 Temp, PCF85063 RTC, QMI8658 IMU, and Audio FFT
 void networkAndAudioTask(void*) {
   unsigned long lastSyncMs = 0;
   unsigned long lastReconnectMs = 0;
   unsigned long lastAudioLogMs = 0;
   unsigned long lastTempMs = 0;
+  unsigned long lastRtcSyncMs = 0;
   AudioState localAudio = {};
   for (;;) {
     otaManager.handleLan();
@@ -257,10 +325,50 @@ void networkAndAudioTask(void*) {
 
     float sens = 1.15f;
     bool logAudio = false;
+    bool tapEnabled = true;
+    String rotMode = "0";
     if (xSemaphoreTake(stateMutex, 5)) {
       sens = gState.audioSensitivity;
       logAudio = (gState.mode == "music" || gState.mode == "smart_auto");
+      tapEnabled = gState.tapToCycle;
+      rotMode = gState.rotationMode;
       xSemaphoreGive(stateMutex);
+    }
+
+    // Poll QMI8658 IMU (auto-orientation + double-tap quick preset cycle)
+    if (imu.isReady()) {
+      bool doubleTapped = imu.poll(tapEnabled);
+      if (rotMode == "auto") {
+        gActiveRotation = imu.detectedRotation();
+      } else if (rotMode == "90") {
+        gActiveRotation = 1;
+      } else if (rotMode == "180") {
+        gActiveRotation = 2;
+      } else if (rotMode == "270") {
+        gActiveRotation = 3;
+      } else {
+        gActiveRotation = 0;
+      }
+
+      if (doubleTapped && xSemaphoreTake(stateMutex, 10)) {
+        gTapCycleIdx = (gTapCycleIdx + 1) % 7;
+        applyLocalTapPreset(gState, gTapCycleIdx);
+        xSemaphoreGive(stateMutex);
+      }
+    } else {
+      if (rotMode == "90") gActiveRotation = 1;
+      else if (rotMode == "180") gActiveRotation = 2;
+      else if (rotMode == "270") gActiveRotation = 3;
+      else gActiveRotation = 0;
+    }
+
+    // Sync PCF85063 hardware RTC once NTP time arrives (and refresh every 6 hours)
+    if (hwRtc.isReady() && (lastRtcSyncMs == 0 || millis() - lastRtcSyncMs >= 21600000UL)) {
+      if (time(nullptr) >= 1700000000L) {
+        if (hwRtc.syncFromSystemClock()) {
+          lastRtcSyncMs = millis();
+        }
+      }
     }
 
     audioDsp.sample(localAudio, sens);
@@ -347,24 +455,67 @@ void setup() {
 
   // Immediate boot splash (both buffers) so panel lights up within 0.5s of power-on
   LightboxShaders::renderWaves(dma_display, gState, 0.0f);
+  // Brief crisp toast pill on double-tap mode switch
+  if (gToastText.length() > 0 && millis() < gToastUntilMs) {
+    int tw = gToastText.length() * 4 - 1;
+    int bw = tw + 6;
+    int bx = max(1, (64 - bw) / 2);
+    dma_display->fillRect(bx, 53, bw, 9, dma_display->color565(12, 16, 26));
+    dma_display->drawRect(bx, 53, bw, 9, dma_display->color565(251, 191, 36));
+    LightboxShaders::drawText3x5(dma_display, gToastText.c_str(), bx + 3, 55, {255, 255, 255});
+  }
+
   dma_display->flipDMABuffer();
   LightboxShaders::renderWaves(dma_display, gState, 0.2f);
+  // Brief crisp toast pill on double-tap mode switch
+  if (gToastText.length() > 0 && millis() < gToastUntilMs) {
+    int tw = gToastText.length() * 4 - 1;
+    int bw = tw + 6;
+    int bx = max(1, (64 - bw) / 2);
+    dma_display->fillRect(bx, 53, bw, 9, dma_display->color565(12, 16, 26));
+    dma_display->drawRect(bx, 53, bw, 9, dma_display->color565(251, 191, 36));
+    LightboxShaders::drawText3x5(dma_display, gToastText.c_str(), bx + 3, 55, {255, 255, 255});
+  }
+
   dma_display->flipDMABuffer();
 
-  Serial.println("[Lightbox] Initializing I2S audio...");
+  Serial.println("[Lightbox] Initializing I2S audio & I2C sensors...");
   audioDsp.begin();
   shtc3.begin();
+  hwRtc.begin();
+  imu.begin();
 
-  // Load saved NVS config (sync URL, API key, timezone) & connect via plug-and-play portal
+  // Load saved NVS config (sync URL, API key, timezone) & seed system clock from PCF85063 immediately
   Serial.println("[Lightbox] Starting Wi-Fi / Captive Portal...");
   wifiPortal.loadConfig(runtimeCfg, DEVICE_SYNC_URL, DEVICE_API_KEY, POSIX_TZ);
+  hwRtc.restoreSystemClock(runtimeCfg.posixTz.c_str());
   wifiPortal.begin(runtimeCfg, WIFI_SSID, WIFI_PASSWORD, []() {
     Serial.println("[Lightbox] Entered Captive Portal: Lightbox-Setup (192.168.4.1)");
     if (dma_display) {
       LightboxShaders::renderSetupPortal(dma_display);
-      dma_display->flipDMABuffer();
+      // Brief crisp toast pill on double-tap mode switch
+  if (gToastText.length() > 0 && millis() < gToastUntilMs) {
+    int tw = gToastText.length() * 4 - 1;
+    int bw = tw + 6;
+    int bx = max(1, (64 - bw) / 2);
+    dma_display->fillRect(bx, 53, bw, 9, dma_display->color565(12, 16, 26));
+    dma_display->drawRect(bx, 53, bw, 9, dma_display->color565(251, 191, 36));
+    LightboxShaders::drawText3x5(dma_display, gToastText.c_str(), bx + 3, 55, {255, 255, 255});
+  }
+
+  dma_display->flipDMABuffer();
       LightboxShaders::renderSetupPortal(dma_display);
-      dma_display->flipDMABuffer();
+      // Brief crisp toast pill on double-tap mode switch
+  if (gToastText.length() > 0 && millis() < gToastUntilMs) {
+    int tw = gToastText.length() * 4 - 1;
+    int bw = tw + 6;
+    int bx = max(1, (64 - bw) / 2);
+    dma_display->fillRect(bx, 53, bw, 9, dma_display->color565(12, 16, 26));
+    dma_display->drawRect(bx, 53, bw, 9, dma_display->color565(251, 191, 36));
+    LightboxShaders::drawText3x5(dma_display, gToastText.c_str(), bx + 3, 55, {255, 255, 255});
+  }
+
+  dma_display->flipDMABuffer();
     }
   });
 
@@ -395,10 +546,23 @@ void loop() {
 
   if (!st.power) {
     dma_display->clearScreen();
-    dma_display->flipDMABuffer();
+    // Brief crisp toast pill on double-tap mode switch
+  if (gToastText.length() > 0 && millis() < gToastUntilMs) {
+    int tw = gToastText.length() * 4 - 1;
+    int bw = tw + 6;
+    int bx = max(1, (64 - bw) / 2);
+    dma_display->fillRect(bx, 53, bw, 9, dma_display->color565(12, 16, 26));
+    dma_display->drawRect(bx, 53, bw, 9, dma_display->color565(251, 191, 36));
+    LightboxShaders::drawText3x5(dma_display, gToastText.c_str(), bx + 3, 55, {255, 255, 255});
+  }
+
+  dma_display->flipDMABuffer();
     delay(40);
     return;
   }
+
+  // Apply active display rotation (auto from QMI8658 IMU or manual 0/90/180/270)
+  dma_display->setRotation(gActiveRotation);
 
   // Enforce safe hardware brightness cap for 5V/5A USB-C PSU
   uint8_t hwBrightness = map(constrain(st.brightness, 5, 100), 5, 100, 12, MAX_SAFE_BRIGHTNESS);
@@ -452,6 +616,16 @@ void loop() {
     } else {
       LightboxShaders::renderWaves(dma_display, st, t);
     }
+  }
+
+  // Brief crisp toast pill on double-tap mode switch
+  if (gToastText.length() > 0 && millis() < gToastUntilMs) {
+    int tw = gToastText.length() * 4 - 1;
+    int bw = tw + 6;
+    int bx = max(1, (64 - bw) / 2);
+    dma_display->fillRect(bx, 53, bw, 9, dma_display->color565(12, 16, 26));
+    dma_display->drawRect(bx, 53, bw, 9, dma_display->color565(251, 191, 36));
+    LightboxShaders::drawText3x5(dma_display, gToastText.c_str(), bx + 3, 55, {255, 255, 255});
   }
 
   dma_display->flipDMABuffer();

@@ -415,6 +415,60 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
         </label>
       </div>
 
+      {/* Onboard Hardware Sensors (QMI8658 IMU & PCF85063 RTC) */}
+      <div className="p-4 rounded-2xl bg-zinc-900/70 border border-zinc-800 space-y-3 text-xs">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-1.5 font-bold text-white">
+            <Compass className="w-3.5 h-3.5 text-amber-400" />
+            <span>Hardware Sensors (IMU & RTC)</span>
+          </div>
+          {deviceTelemetry?.rtcSynced !== undefined && (
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+              {deviceTelemetry.rtcSynced ? 'RTC SYNCED' : 'RTC READY'}
+            </span>
+          )}
+        </div>
+
+        <div className="space-y-1.5">
+          <p className="text-[11px] text-zinc-400">Display Orientation (QMI8658 Accelerometer)</p>
+          <div className="grid grid-cols-5 gap-1">
+            {(['auto', '0', '90', '180', '270'] as const).map((rot) => {
+              const active = (config.rotationMode || '0') === rot;
+              return (
+                <button
+                  key={rot}
+                  type="button"
+                  onClick={() => onUpdateConfig({ rotationMode: rot })}
+                  className={`py-1.5 rounded-xl text-[11px] font-bold border transition-all ${
+                    active
+                      ? 'bg-amber-400 text-zinc-950 border-amber-400'
+                      : 'bg-zinc-950 text-zinc-400 border-zinc-800 hover:border-zinc-700'
+                  }`}
+                >
+                  {rot === 'auto' ? 'Auto' : `${rot}°`}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <label className="flex items-center justify-between text-zinc-300 cursor-pointer pt-0.5">
+          <span>Double-tap frame to cycle favorite modes</span>
+          <input
+            type="checkbox"
+            checked={config.tapToCycle !== false}
+            onChange={(e) => onUpdateConfig({ tapToCycle: e.target.checked })}
+            className="accent-amber-400 w-4 h-4"
+          />
+        </label>
+
+        {deviceTelemetry?.imuVector && (
+          <p className="text-[10px] font-mono text-zinc-500">
+            Live IMU: ({deviceTelemetry.imuVector}) • Active rotation: {deviceTelemetry.rotationDeg ?? 0}°
+          </p>
+        )}
+      </div>
+
       {/* Device Status & Over-The-Air Firmware Update (Hybrid OTA) */}
       <div className="p-4 rounded-2xl bg-zinc-900/70 border border-zinc-800 space-y-3 text-xs">
         <div className="flex items-center justify-between gap-2">
