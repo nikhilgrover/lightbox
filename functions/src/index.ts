@@ -29,7 +29,8 @@ export const deviceSync = onRequest({ cors: true }, async (req, res) => {
       return;
     }
 
-    const docSnap = await admin.firestore().doc(`devices/${deviceId}`).get();
+    const docRef = admin.firestore().doc(`devices/${deviceId}`);
+    const docSnap = await docRef.get();
     const config = docSnap.exists
       ? (docSnap.data() as Record<string, unknown>)
       : {
@@ -41,6 +42,59 @@ export const deviceSync = onRequest({ cors: true }, async (req, res) => {
           scale: 1.0,
           palette: ['#03256c', '#06b6d4', '#a5f3fc'],
         };
+
+    // Track reported firmware version, LAN IP, and onboard SHTC3 sensor readings (throttled writes)
+    const reportedFw = typeof req.query.fw === 'string' ? req.query.fw.slice(0, 24) : '';
+    const reportedIp = typeof req.query.ip === 'string' ? req.query.ip.slice(0, 32) : '';
+    const reportedTemp = req.query.temp !== undefined ? Number(req.query.temp) : NaN;
+    const reportedHum = req.query.hum !== undefined ? Number(req.query.hum) : NaN;
+
+    const prevStatus = (config.deviceStatus as {
+      fwVersion?: string;
+      localIp?: string;
+      lastSeen?: number;
+    }) || {};
+    const otaReq = config.otaRequest as
+      | { targetVersion?: string; url?: string; sha256?: string; requestedAt?: number }
+      | undefined;
+
+    const nowMs = Date.now();
+    const otaCompleted = Boolean(reportedFw && otaReq?.targetVersion && reportedFw === otaReq.targetVersion);
+    const shouldWriteStatus =
+      Boolean(reportedFw || reportedIp) &&
+      (otaCompleted ||
+        reportedFw !== prevStatus.fwVersion ||
+        reportedIp !== prevStatus.localIp ||
+        nowMs - (prevStatus.lastSeen || 0) >= 30_000);
+
+    if (shouldWriteStatus) {
+      const statusUpdate: Record<string, unknown> = {
+        deviceStatus: {
+          fwVersion: reportedFw || prevStatus.fwVersion || 'unknown',
+          localIp: reportedIp || prevStatus.localIp || '',
+          ...(Number.isFinite(reportedTemp) ? { indoorTempF: reportedTemp } : {}),
+          ...(Number.isFinite(reportedHum) ? { indoorHumidity: reportedHum } : {}),
+          lastSeen: nowMs,
+        },
+      };
+      if (otaCompleted) {
+        statusUpdate.otaRequest = admin.firestore.FieldValue.delete();
+      }
+      docRef.set(statusUpdate, { merge: true }).catch(() => {});
+    }
+
+    const ota =
+      !otaCompleted &&
+      otaReq?.targetVersion &&
+      otaReq?.url &&
+      otaReq.url.startsWith('https://') &&
+      otaReq.targetVersion !== reportedFw
+        ? {
+            version: otaReq.targetVersion,
+            url: otaReq.url,
+            sha256: otaReq.sha256 || '',
+          }
+        : null;
 
     const mtaCfg = (config.mta as {
       stopIds?: string[];
@@ -63,10 +117,11 @@ export const deviceSync = onRequest({ cors: true }, async (req, res) => {
     ]);
 
     res.json({
-      ts: Date.now(),
+      ts: nowMs,
       config,
       spotify,
       mta,
+      ...(ota ? { ota } : {}),
     });
   } catch (err) {
     res.status(500).json({ error: String(err) });

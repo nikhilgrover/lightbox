@@ -15,10 +15,13 @@ import {
 } from 'lucide-react';
 import {
   AudioFrame,
+  DeviceTelemetry,
   DisplayMode,
+  FirmwareManifest,
   LightboxConfig,
   LightboxPreset,
   MtaArrivalItem,
+  OtaRequest,
   SpotifyTrackState,
 } from './types/lightbox';
 import {
@@ -28,11 +31,13 @@ import {
 } from './data/presets';
 import { LightboxAudioAnalyzer } from './engine/audioAnalyzer';
 import {
+  cancelCloudOtaUpdate,
   deleteCloudPreset,
   isFirebaseConfigured,
   loadLocalConfig,
   loadLocalCustomPresets,
   pushDeviceConfig,
+  requestCloudOtaUpdate,
   saveCloudPreset,
   saveLocalCustomPresets,
   subscribeToDeviceConfig,
@@ -97,6 +102,12 @@ export const App: React.FC = () => {
   );
   const [mtaIsLive, setMtaIsLive] = useState(false);
 
+  // Device telemetry & Cloud OTA state
+  const [deviceTelemetry, setDeviceTelemetry] = useState<DeviceTelemetry | null>(null);
+  const [pendingOta, setPendingOta] = useState<OtaRequest | null>(null);
+  const [latestManifest, setLatestManifest] = useState<FirmwareManifest | null>(null);
+  const [otaBusy, setOtaBusy] = useState(false);
+
   const firebaseLive = isFirebaseConfigured();
 
   const effectiveSpotify: SpotifyTrackState | null = useMemo(() => {
@@ -153,7 +164,9 @@ export const App: React.FC = () => {
 
   // Real-time Firestore listener when Firebase is configured
   useEffect(() => {
-    return subscribeToDeviceConfig((remotePatch) => {
+    return subscribeToDeviceConfig((remotePatch, meta) => {
+      if (meta?.deviceStatus) setDeviceTelemetry(meta.deviceStatus);
+      if (meta && 'otaRequest' in meta) setPendingOta(meta.otaRequest ?? null);
       setAppliedConfig((prev) => {
         if ((remotePatch.updatedAt || 0) <= prev.updatedAt) return prev;
         const merged = { ...prev, ...remotePatch };
@@ -162,6 +175,36 @@ export const App: React.FC = () => {
       });
     });
   }, [hasPendingChanges]);
+
+  const fetchFirmwareManifest = useCallback(async () => {
+    try {
+      const res = await fetch('/firmware/manifest.json', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = (await res.json()) as FirmwareManifest;
+      if (data?.version && data?.url) {
+        setLatestManifest(data);
+      }
+    } catch {
+      // Manifest not yet published locally
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchFirmwareManifest();
+  }, [fetchFirmwareManifest]);
+
+  const handleTriggerCloudOta = useCallback(async (manifest: FirmwareManifest) => {
+    setOtaBusy(true);
+    try {
+      await requestCloudOtaUpdate(manifest);
+    } finally {
+      setOtaBusy(false);
+    }
+  }, []);
+
+  const handleCancelCloudOta = useCallback(async () => {
+    await cancelCloudOtaUpdate();
+  }, []);
 
   // Handle Spotify PKCE OAuth redirect & poll active playback
   useEffect(() => {
@@ -553,7 +596,14 @@ export const App: React.FC = () => {
               config={config}
               mtaArrivals={mtaArrivals}
               mtaIsLive={mtaIsLive}
+              deviceTelemetry={deviceTelemetry}
+              pendingOta={pendingOta}
+              latestManifest={latestManifest}
+              otaBusy={otaBusy}
               onUpdateConfig={updateConfig}
+              onTriggerCloudOta={handleTriggerCloudOta}
+              onCancelCloudOta={handleCancelCloudOta}
+              onRefreshManifest={fetchFirmwareManifest}
             />
           )}
         </section>

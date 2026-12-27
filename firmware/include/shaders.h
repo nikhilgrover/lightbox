@@ -401,12 +401,17 @@ inline void renderAlbumEq(
 ) {
   static float peakHold[16] = {0};
 
-  if (st.hasAlbumArt && albumArt565 != nullptr && st.spotifyPlaying) {
-    // Render real 64x64 Spotify album cover with subtle beat glow & bottom EQ contrast fade
-    float beatLift = 1.0f + audio.beatDecay * 0.14f;
+  if (st.hasAlbumArt && albumArt565 != nullptr) {
+    // Render real 64x64 Spotify album cover (kept visible while paused too!)
+    // Subtle dark top scrim (y=0..8) for scrolling song title + bottom fade (y=42..63) for EQ
+    float beatLift = st.spotifyPlaying ? (1.0f + audio.beatDecay * 0.14f) : 0.85f;
     for (int y = 0; y < 64; y++) {
-      // Smoothly dim bottom 22px so live EQ bars pop crisply over the cover art
-      float rowDim = (y >= 42) ? (1.0f - ((y - 42) / 22.0f) * 0.72f) : beatLift;
+      float rowDim = beatLift;
+      if (y <= 8) {
+        rowDim *= 0.28f;
+      } else if (y >= 42) {
+        rowDim *= (1.0f - ((y - 42) / 22.0f) * 0.72f);
+      }
       for (int x = 0; x < 64; x++) {
         uint16_t p = albumArt565[y * 64 + x];
         uint8_t r = ((p >> 11) & 0x1F) << 3;
@@ -419,6 +424,17 @@ inline void renderAlbumEq(
           min(255.0f, b * rowDim)
         );
       }
+    }
+
+    // Crisp 3x5 scrolling song title banner across the top scrim (matches web preview!)
+    if (st.spotifyTitle.length() > 0) {
+      String title = st.spotifyTitle;
+      title.toUpperCase();
+      int tw = title.length() * 4 - 1;
+      int tx = (tw <= 60)
+        ? (64 - tw) / 2
+        : (64 - static_cast<int>(fmodf(t * 14.0f, static_cast<float>(tw + 66))));
+      drawText3x5(dma, title.c_str(), tx, 2, {255, 255, 255}, true, 1, 62);
     }
 
     // Bottom 16-band live EQ bars + crisp white peak-hold caps over the album art
@@ -682,6 +698,30 @@ inline void renderMta(MatrixPanel_I2S_DMA* dma, const LightboxState& st, float t
       dma->drawFastHLine(2, y + 12, 60, dma->color565(30, 35, 46));
     }
   }
+}
+
+inline void renderOtaProgress(MatrixPanel_I2S_DMA* dma, const char* title, const char* subtitle, int pct) {
+  pct = constrain(pct, 0, 100);
+  dma->fillScreenRGB888(6, 10, 18);
+  dma->drawRect(0, 0, 64, 64, dma->color565(16, 185, 129));
+
+  int tw = strlen(title) * 4 - 1;
+  drawText3x5(dma, title, max(2, (64 - tw) / 2), 10, {251, 191, 36});
+
+  int sw = strlen(subtitle) * 4 - 1;
+  drawText3x5(dma, subtitle, max(2, (64 - sw) / 2), 20, {148, 163, 184});
+
+  // Progress bar track (x=6..58, y=34..42)
+  dma->drawRect(6, 34, 52, 9, dma->color565(71, 85, 105));
+  int fillW = (pct * 48) / 100;
+  if (fillW > 0) {
+    dma->fillRect(8, 36, fillW, 5, dma->color565(16, 185, 129));
+  }
+
+  char pctBuf[8];
+  snprintf(pctBuf, sizeof(pctBuf), "%d", pct);
+  int pw = strlen(pctBuf) * 4 - 1;
+  drawText3x5(dma, pctBuf, max(2, (64 - pw) / 2), 49, {255, 255, 255});
 }
 
 inline void renderSetupPortal(MatrixPanel_I2S_DMA* dma) {

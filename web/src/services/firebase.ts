@@ -5,10 +5,17 @@ import {
   doc,
   onSnapshot,
   setDoc,
+  deleteField,
   collection,
   deleteDoc,
 } from 'firebase/firestore';
-import { LightboxConfig, LightboxPreset } from '../types/lightbox';
+import {
+  DeviceTelemetry,
+  FirmwareManifest,
+  LightboxConfig,
+  LightboxPreset,
+  OtaRequest,
+} from '../types/lightbox';
 
 const LOCAL_CONFIG_KEY = 'lightbox_config_v1';
 const LOCAL_PRESETS_KEY = 'lightbox_custom_presets_v1';
@@ -75,7 +82,10 @@ export function saveLocalCustomPresets(presets: LightboxPreset[]): void {
 }
 
 export function subscribeToDeviceConfig(
-  onUpdate: (config: Partial<LightboxConfig>) => void
+  onUpdate: (
+    config: Partial<LightboxConfig>,
+    meta?: { deviceStatus?: DeviceTelemetry; otaRequest?: OtaRequest | null }
+  ) => void
 ): () => void {
   const firestore = getDb();
   if (!firestore) return () => {};
@@ -83,9 +93,43 @@ export function subscribeToDeviceConfig(
   const ref = doc(firestore, 'devices', DEVICE_ID);
   return onSnapshot(ref, (snap) => {
     if (snap.exists()) {
-      onUpdate(snap.data() as Partial<LightboxConfig>);
+      const data = snap.data() as Partial<LightboxConfig> & {
+        deviceStatus?: DeviceTelemetry;
+        otaRequest?: OtaRequest;
+      };
+      onUpdate(data, {
+        deviceStatus: data.deviceStatus,
+        otaRequest: data.otaRequest ?? null,
+      });
     }
   });
+}
+
+export async function requestCloudOtaUpdate(manifest: FirmwareManifest): Promise<void> {
+  const firestore = getDb();
+  if (!firestore) throw new Error('Firebase is not configured');
+
+  const ref = doc(firestore, 'devices', DEVICE_ID);
+  await setDoc(
+    ref,
+    {
+      otaRequest: {
+        targetVersion: manifest.version,
+        url: manifest.url,
+        sha256: manifest.sha256,
+        requestedAt: Date.now(),
+      },
+    },
+    { merge: true }
+  );
+}
+
+export async function cancelCloudOtaUpdate(): Promise<void> {
+  const firestore = getDb();
+  if (!firestore) return;
+
+  const ref = doc(firestore, 'devices', DEVICE_ID);
+  await setDoc(ref, { otaRequest: deleteField() }, { merge: true });
 }
 
 export async function pushDeviceConfig(config: LightboxConfig): Promise<void> {

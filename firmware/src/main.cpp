@@ -10,6 +10,7 @@
 #include "shaders.h"
 #include "audio_dsp.h"
 #include "shtc3.h"
+#include "ota_manager.h"
 #include "wifi_portal.h"
 
 #if __has_include("secrets.h")
@@ -21,6 +22,7 @@
 MatrixPanel_I2S_DMA* dma_display = nullptr;
 AudioDsp audioDsp;
 Shtc3Sensor shtc3;
+LightboxOtaManager otaManager;
 LightboxWiFiPortal wifiPortal;
 RuntimeDeviceConfig runtimeCfg;
 SemaphoreHandle_t stateMutex;
@@ -101,12 +103,24 @@ void syncFromFirebase() {
   if (WiFi.status() != WL_CONNECTED) return;
   if (runtimeCfg.syncUrl.length() < 10) return;
 
+  String reqUrl = runtimeCfg.syncUrl;
+  reqUrl += (reqUrl.indexOf('?') >= 0) ? "&fw=" : "?fw=";
+  reqUrl += LIGHTBOX_FW_VERSION;
+  reqUrl += "&ip=" + WiFi.localIP().toString();
+  if (xSemaphoreTake(stateMutex, 10)) {
+    if (gState.hasIndoorTemp) {
+      reqUrl += "&temp=" + String(gState.indoorTempF, 1);
+      reqUrl += "&hum=" + String(gState.indoorHumidity, 0);
+    }
+    xSemaphoreGive(stateMutex);
+  }
+
   WiFiClientSecure client;
   client.setInsecure(); // Skip root CA bundle maintenance for Firebase Hosting TLS
 
   HTTPClient http;
   http.setTimeout(5000);
-  if (!http.begin(client, runtimeCfg.syncUrl)) {
+  if (!http.begin(client, reqUrl)) {
     Serial.println("[Lightbox] Sync begin() failed");
     return;
   }
@@ -166,26 +180,38 @@ void syncFromFirebase() {
       }
 
       JsonObject sp = doc["spotify"];
-      String nextTrackId = "";
       if (!sp.isNull()) {
         gState.spotifyPlaying = sp["isPlaying"] | false;
-        nextTrackId = String((const char*)(sp["trackId"] | ""));
-        gState.spotifyTrackId = nextTrackId;
-        gState.spotifyTitle = String((const char*)(sp["title"] | ""));
-        gState.spotifyArtist = String((const char*)(sp["artist"] | ""));
+        String nextTrackId = String((const char*)(sp["trackId"] | ""));
+        String nextTitle = String((const char*)(sp["title"] | ""));
+        String nextArtist = String((const char*)(sp["artist"] | ""));
+        if (nextTrackId.length() > 0) {
+          gState.spotifyTrackId = nextTrackId;
+        }
+        if (nextTitle.length() > 0) {
+          gState.spotifyTitle = nextTitle;
+          gState.spotifyArtist = nextArtist;
+        }
         JsonArray spPal = sp["palette"];
         if (spPal.size() == 3) {
           gState.spotifyPalette[0] = parseHexRgb(spPal[0], gState.palette[0]);
           gState.spotifyPalette[1] = parseHexRgb(spPal[1], gState.palette[1]);
           gState.spotifyPalette[2] = parseHexRgb(spPal[2], gState.palette[2]);
           gState.hasSpotifyPalette = true;
-        } else {
-          gState.hasSpotifyPalette = false;
         }
       } else {
         gState.spotifyPlaying = false;
-        gState.spotifyTrackId = "";
-        gState.hasSpotifyPalette = false;
+      }
+
+      JsonObject ota = doc["ota"];
+      if (!ota.isNull() && !ota["version"].isNull() && !ota["url"].isNull()) {
+        gState.pendingOtaVersion = String((const char*)(ota["version"] | ""));
+        gState.pendingOtaUrl = String((const char*)(ota["url"] | ""));
+        gState.pendingOtaSha256 = String((const char*)(ota["sha256"] | ""));
+      } else {
+        gState.pendingOtaVersion = "";
+        gState.pendingOtaUrl = "";
+        gState.pendingOtaSha256 = "";
       }
 
       JsonArray mta = doc["mta"];
@@ -200,8 +226,8 @@ void syncFromFirebase() {
         gState.mtaRows[i].textColor = parseHexRgb(mta[i]["tc"] | "#000000");
       }
       xSemaphoreGive(stateMutex);
-      Serial.printf("[Lightbox] Sync OK (200) | mode=%s art=%s br=%u rms=%.4f sp=%d temp=%.1fF\n",
-                    gState.mode.c_str(), gState.artPattern.c_str(), gState.brightness,
+      Serial.printf("[Lightbox] Sync OK (200) | fw=%s mode=%s br=%u rms=%.4f sp=%d temp=%.1fF\n",
+                    LIGHTBOX_FW_VERSION, gState.mode.c_str(), gState.brightness,
                     gAudio.rms, gState.spotifyPlaying ? 1 : 0, gState.indoorTempF);
     } else if (err) {
       Serial.printf("[Lightbox] JSON parse error: %s\n", err.c_str());
@@ -221,6 +247,12 @@ void networkAndAudioTask(void*) {
   unsigned long lastTempMs = 0;
   AudioState localAudio = {};
   for (;;) {
+    otaManager.handleLan();
+    if (otaManager.inProgress) {
+      vTaskDelay(10);
+      continue;
+    }
+
     wifiPortal.checkResetButton();
 
     float sens = 1.15f;
@@ -255,19 +287,27 @@ void networkAndAudioTask(void*) {
     }
 
     if (WiFi.status() == WL_CONNECTED) {
+      otaManager.beginLanOta(dma_display, runtimeCfg.apiKey, "lightbox");
       if (millis() - lastSyncMs >= 2500) {
         lastSyncMs = millis();
         syncFromFirebase();
 
-        // Fetch 8KB 64x64 RGB565 cover art AFTER syncFromFirebase()'s TLS client is freed
+        // Check for requested Cloud Pull OTA AFTER syncFromFirebase()'s TLS client is freed
+        String otaVer, otaUrl, otaSha;
         String trackToFetch;
-        bool shouldFetch = false;
+        bool shouldFetchArt = false;
         if (xSemaphoreTake(stateMutex, 10)) {
+          otaVer = gState.pendingOtaVersion;
+          otaUrl = gState.pendingOtaUrl;
+          otaSha = gState.pendingOtaSha256;
           trackToFetch = gState.spotifyTrackId;
-          shouldFetch = gState.spotifyPlaying && trackToFetch.length() > 0 && trackToFetch != gLoadedAlbumTrackId;
+          shouldFetchArt = gState.spotifyPlaying && trackToFetch.length() > 0 && trackToFetch != gLoadedAlbumTrackId;
           xSemaphoreGive(stateMutex);
         }
-        if (shouldFetch) {
+
+        if (otaVer.length() > 0 && otaVer != LIGHTBOX_FW_VERSION && otaUrl.startsWith("https://")) {
+          otaManager.performCloudOta(otaVer, otaUrl, otaSha);
+        } else if (shouldFetchArt) {
           fetchAlbumArtIfNeeded(trackToFetch);
         }
       }
@@ -328,8 +368,11 @@ void setup() {
     }
   });
 
-  Serial.printf("[Lightbox] Wi-Fi done (status=%d, IP=%s). Launching 60 FPS loop!\n",
-                WiFi.status(), WiFi.localIP().toString().c_str());
+  Serial.printf("[Lightbox] Wi-Fi done (status=%d, IP=%s, fw=%s). Launching 60 FPS loop!\n",
+                WiFi.status(), WiFi.localIP().toString().c_str(), LIGHTBOX_FW_VERSION);
+  if (WiFi.status() == WL_CONNECTED) {
+    otaManager.beginLanOta(dma_display, runtimeCfg.apiKey, "lightbox");
+  }
   configTzTime(runtimeCfg.posixTz.c_str(), "pool.ntp.org", "time.nist.gov");
 
   xTaskCreatePinnedToCore(networkAndAudioTask, "NetAudio", 16384, nullptr, 1, nullptr, 0);
@@ -337,6 +380,11 @@ void setup() {
 
 // Core 1 Loop: Dedicated 60 FPS DMA HUB75 Render Loop
 void loop() {
+  if (otaManager.inProgress) {
+    delay(50);
+    return;
+  }
+
   LightboxState st;
   AudioState au;
   if (xSemaphoreTake(stateMutex, 10)) {

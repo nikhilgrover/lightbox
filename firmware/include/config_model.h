@@ -1,6 +1,10 @@
 #pragma once
 #include <Arduino.h>
 
+#ifndef LIGHTBOX_FW_VERSION
+  #define LIGHTBOX_FW_VERSION "1.1.0"
+#endif
+
 struct Rgb8 {
   uint8_t r;
   uint8_t g;
@@ -77,6 +81,11 @@ struct LightboxState {
   String mtaStationName = "NYC MTA";
   int mtaCount = 0;
   MtaRow mtaRows[4];
+
+  // Pending Cloud Pull OTA request (delivered via /api/deviceSync)
+  String pendingOtaVersion = "";
+  String pendingOtaUrl = "";
+  String pendingOtaSha256 = "";
 };
 
 inline Rgb8 parseHexRgb(const char* hex, Rgb8 fallback = {6, 182, 212}) {

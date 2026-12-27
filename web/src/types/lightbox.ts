@@ -128,6 +128,30 @@ export interface AudioFrame {
   beatDecay: number;   // smooth decaying beat envelope [0..1]
 }
 
+export interface DeviceTelemetry {
+  fwVersion?: string;
+  localIp?: string;
+  indoorTempF?: number;
+  indoorHumidity?: number;
+  lastSeen?: number;
+}
+
+export interface OtaRequest {
+  targetVersion: string;
+  url: string;
+  sha256?: string;
+  requestedAt: number;
+}
+
+export interface FirmwareManifest {
+  version: string;
+  url: string;
+  size: number;
+  sha256: string;
+  notes?: string;
+  publishedAt?: string;
+}
+
 export interface DeviceStatus {
   online: boolean;
   source: 'local_simulator' | 'firestore_live';

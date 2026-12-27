@@ -2,18 +2,39 @@ import React from 'react';
 import {
   ArtPattern,
   ClockStyle,
+  DeviceTelemetry,
   DisplayMode,
+  FirmwareManifest,
   LightboxConfig,
   MtaArrivalItem,
+  OtaRequest,
 } from '../types/lightbox';
 import { CURATED_PALETTES, NYC_STATIONS } from '../data/presets';
-import { Clock, Compass, Palette, Sliders, TrainFront, Wand2 } from 'lucide-react';
+import {
+  Clock,
+  Compass,
+  Cpu,
+  DownloadCloud,
+  Loader2,
+  Palette,
+  RefreshCw,
+  Sliders,
+  TrainFront,
+  Wand2,
+} from 'lucide-react';
 
 interface CustomizerPanelProps {
   config: LightboxConfig;
   mtaArrivals: MtaArrivalItem[];
   mtaIsLive: boolean;
+  deviceTelemetry: DeviceTelemetry | null;
+  pendingOta: OtaRequest | null;
+  latestManifest: FirmwareManifest | null;
+  otaBusy: boolean;
   onUpdateConfig: (patch: Partial<LightboxConfig>) => void;
+  onTriggerCloudOta: (manifest: FirmwareManifest) => void;
+  onCancelCloudOta: () => void;
+  onRefreshManifest: () => void;
 }
 
 const MODES: { id: DisplayMode; label: string }[] = [
@@ -47,7 +68,14 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
   config,
   mtaArrivals,
   mtaIsLive,
+  deviceTelemetry,
+  pendingOta,
+  latestManifest,
+  otaBusy,
   onUpdateConfig,
+  onTriggerCloudOta,
+  onCancelCloudOta,
+  onRefreshManifest,
 }) => {
   const updatePaletteStop = (idx: 0 | 1 | 2, color: string) => {
     const next: [string, string, string] = [...config.palette];
@@ -347,7 +375,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
       <div className="p-4 rounded-2xl bg-zinc-900/70 border border-zinc-800 space-y-2.5 text-xs">
         <p className="font-bold text-white">Smart Auto Rules</p>
         <label className="flex items-center justify-between text-zinc-300 cursor-pointer">
-          <span>Auto-switch to Music when Spotify plays on Echo Dot</span>
+          <span>Auto-switch to Music when Spotify plays (any speaker)</span>
           <input
             type="checkbox"
             checked={config.schedule.autoMusicOnSpotify}
@@ -385,6 +413,114 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
             className="accent-amber-400 w-4 h-4"
           />
         </label>
+      </div>
+
+      {/* Device Status & Over-The-Air Firmware Update (Hybrid OTA) */}
+      <div className="p-4 rounded-2xl bg-zinc-900/70 border border-zinc-800 space-y-3 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 font-bold text-white">
+            <Cpu className="w-3.5 h-3.5 text-emerald-400" />
+            <span>Device & Firmware (OTA)</span>
+          </div>
+          <button
+            type="button"
+            onClick={onRefreshManifest}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-zinc-950 border border-zinc-800 text-[10px] font-semibold text-zinc-400 hover:text-zinc-200"
+          >
+            <RefreshCw className="w-3 h-3" />
+            <span>Check</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 text-[11px]">
+          <div className="p-2.5 rounded-xl bg-zinc-950/90 border border-zinc-800/80">
+            <p className="text-zinc-500">Installed Firmware</p>
+            <p className="font-mono font-bold text-white mt-0.5">
+              {deviceTelemetry?.fwVersion ? `v${deviceTelemetry.fwVersion}` : 'Waiting for board...'}
+            </p>
+          </div>
+          <div className="p-2.5 rounded-xl bg-zinc-950/90 border border-zinc-800/80">
+            <p className="text-zinc-500">Latest Published</p>
+            <p className="font-mono font-bold text-emerald-400 mt-0.5">
+              {latestManifest ? `v${latestManifest.version}` : 'None published'}
+            </p>
+          </div>
+          <div className="p-2.5 rounded-xl bg-zinc-950/90 border border-zinc-800/80">
+            <p className="text-zinc-500">LAN OTA Address</p>
+            <p className="font-mono text-zinc-300 mt-0.5 truncate">
+              {deviceTelemetry?.localIp || 'lightbox.local'}
+            </p>
+          </div>
+          <div className="p-2.5 rounded-xl bg-zinc-950/90 border border-zinc-800/80">
+            <p className="text-zinc-500">Onboard SHTC3</p>
+            <p className="font-mono text-zinc-300 mt-0.5">
+              {deviceTelemetry?.indoorTempF !== undefined
+                ? `${Math.round(deviceTelemetry.indoorTempF)}°F${
+                    deviceTelemetry.indoorHumidity !== undefined
+                      ? ` • ${Math.round(deviceTelemetry.indoorHumidity)}% RH`
+                      : ''
+                  }`
+                : '—'}
+            </p>
+          </div>
+        </div>
+
+        {pendingOta ? (
+          <div className="p-3 rounded-xl bg-amber-400/10 border border-amber-400/35 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-amber-200">
+              <Loader2 className="w-4 h-4 animate-spin shrink-0 text-amber-400" />
+              <div>
+                <p className="font-bold">Installing v{pendingOta.targetVersion} over Wi-Fi...</p>
+                <p className="text-[11px] text-amber-300/80">
+                  Lightbox will download, verify SHA-256, and reboot (~15s).
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onCancelCloudOta}
+              className="px-2.5 py-1 rounded-lg bg-zinc-900 border border-zinc-700 text-[11px] text-zinc-300 hover:text-white shrink-0"
+            >
+              Cancel
+            </button>
+          </div>
+        ) : latestManifest ? (
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            <div className="min-w-0">
+              <p className="text-[11px] text-zinc-300 truncate">
+                {latestManifest.notes || `Firmware v${latestManifest.version}`}
+              </p>
+              <p className="text-[10px] font-mono text-zinc-500">
+                {(latestManifest.size / 1024).toFixed(0)} KB • SHA-256 verified
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={otaBusy}
+              onClick={() => onTriggerCloudOta(latestManifest)}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl font-bold text-xs shrink-0 transition-all ${
+                deviceTelemetry?.fwVersion && deviceTelemetry.fwVersion !== latestManifest.version
+                  ? 'bg-emerald-500 hover:bg-emerald-400 text-zinc-950'
+                  : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700'
+              }`}
+            >
+              {otaBusy ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <DownloadCloud className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {deviceTelemetry?.fwVersion === latestManifest.version
+                  ? 'Reinstall OTA'
+                  : `Update to v${latestManifest.version}`}
+              </span>
+            </button>
+          </div>
+        ) : (
+          <p className="text-[11px] text-zinc-500">
+            LAN OTA (<span className="font-mono text-zinc-300">lightbox.local</span>) and Cloud Pull OTA are ready once firmware v1.1.0 is flashed.
+          </p>
+        )}
       </div>
     </div>
   );
