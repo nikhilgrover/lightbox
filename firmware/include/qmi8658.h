@@ -29,13 +29,19 @@ public:
       return false;
     }
 
-    // CTRL1 (0x02): Enable I2C address auto-increment (bit 6 = 0x40)
-    writeReg(0x02, 0x40);
+    // Software reset QMI8658 (0x60 = 0xB0)
+    writeReg(0x60, 0xB0);
+    delay(15);
+
+    // CTRL1 (0x02): 0x60 = address auto-increment + internal clock / little-endian (Waveshare standard)
+    writeReg(0x02, 0x60);
     // CTRL2 (0x03): Accel ±4g (0b001 << 4 = 0x10), 250 Hz ODR (0x05) -> 0x15 (8192 LSB/g)
     writeReg(0x03, 0x15);
-    // CTRL7 (0x08): Enable accelerometer only (0x01) for minimal self-heating near SHTC3
-    writeReg(0x08, 0x01);
-    delay(10);
+    // CTRL5 (0x06): Enable accelerometer low-pass filter (0x11)
+    writeReg(0x06, 0x11);
+    // CTRL7 (0x08): Enable accelerometer + gyroscope (0x03)
+    writeReg(0x08, 0x03);
+    delay(25);
 
     ready_ = true;
     float x = 0, y = 0, z = 0;
