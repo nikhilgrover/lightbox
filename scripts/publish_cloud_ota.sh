@@ -25,7 +25,7 @@ cp "$BIN_SRC" "$FW_OUT_DIR/latest.bin"
 
 SHA256="$(shasum -a 256 "$FW_OUT_DIR/latest.bin" | awk '{print $1}')"
 SIZE="$(wc -c < "$FW_OUT_DIR/latest.bin" | tr -d ' ')"
-HOSTING_URL="https://nikhil-lightbox.web.app/firmware/latest.bin"
+HOSTING_URL="https://nikhil-lightbox.web.app/firmware/latest.bin?v=$VERSION"
 
 cat > "$FW_OUT_DIR/manifest.json" <<EOF
 {

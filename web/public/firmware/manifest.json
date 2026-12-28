@@ -1,8 +1,8 @@
 {
-  "version": "1.2.2",
-  "url": "https://nikhil-lightbox.web.app/firmware/latest.bin",
-  "size": 1362080,
-  "sha256": "761f399ab281c18322a034db7c13f005c3d15a56ff0e2c7a09e44f3c07e26719",
-  "notes": "Outdoor weather & city on Clock + calibrated IMU & low-latency OTA",
-  "publishedAt": "2026-12-28T01:11:03Z"
+  "version": "1.2.3",
+  "url": "https://nikhil-lightbox.web.app/firmware/latest.bin?v=1.2.3",
+  "size": 1362352,
+  "sha256": "c2ac1abc8b39e3701056253754d2c919139be0beee89056d5454a01f377b1406",
+  "notes": "Outdoor weather & city on Clock + calibrated IMU + Cloud OTA Content-Length fix",
+  "publishedAt": "2026-12-28T01:15:39Z"
 }

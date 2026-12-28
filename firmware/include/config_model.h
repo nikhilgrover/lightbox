@@ -2,7 +2,7 @@
 #include <Arduino.h>
 
 #ifndef LIGHTBOX_FW_VERSION
-  #define LIGHTBOX_FW_VERSION "1.2.2"
+  #define LIGHTBOX_FW_VERSION "1.2.3"
 #endif
 
 struct Rgb8 {

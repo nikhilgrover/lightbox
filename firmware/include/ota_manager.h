@@ -102,6 +102,7 @@ public:
     HTTPClient http;
     http.setTimeout(15000);
     http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+    http.addHeader("Accept-Encoding", "identity");
     if (!http.begin(client, binUrl)) {
       Serial.println("[OTA] Cloud OTA begin() failed");
       failCloud(targetVersion, "CONN ERR");
@@ -110,7 +111,7 @@ public:
 
     int code = http.GET();
     int contentLen = http.getSize();
-    if (code != 200 || contentLen < 100000) {
+    if (code != 200 || (contentLen >= 0 && contentLen < 100000)) {
       Serial.printf("[OTA] Cloud OTA bad response: HTTP %d, len=%d\n", code, contentLen);
       http.end();
       client.stop();
@@ -124,7 +125,8 @@ public:
       }
     }
 
-    if (!Update.begin(static_cast<size_t>(contentLen), U_FLASH)) {
+    size_t updateSize = (contentLen > 0) ? static_cast<size_t>(contentLen) : UPDATE_SIZE_UNKNOWN;
+    if (!Update.begin(updateSize, U_FLASH)) {
       Serial.printf("[OTA] Update.begin(%d) failed: %s\n", contentLen, Update.errorString());
       http.end();
       client.stop();
@@ -135,11 +137,12 @@ public:
     WiFiClient* stream = http.getStreamPtr();
     uint8_t buf[2048];
     size_t written = 0;
-    size_t total = static_cast<size_t>(contentLen);
+    bool knownTotal = (contentLen > 0);
+    size_t total = knownTotal ? static_cast<size_t>(contentLen) : 0;
     unsigned long lastDataMs = millis();
 
-    while (written < total && millis() - lastDataMs < 15000) {
-      size_t toRead = min<size_t>(sizeof(buf), total - written);
+    while ((!knownTotal || written < total) && millis() - lastDataMs < 15000) {
+      size_t toRead = knownTotal ? min<size_t>(sizeof(buf), total - written) : sizeof(buf);
       int n = stream->read(buf, toRead);
       if (n > 0) {
         lastDataMs = millis();
@@ -154,7 +157,9 @@ public:
           return false;
         }
         written += w;
-        int pct = static_cast<int>((written * 100U) / total);
+        int pct = knownTotal
+          ? static_cast<int>((written * 100U) / total)
+          : min(95, static_cast<int>((written * 100U) / 1400000U));
         if (pct >= lastPct_ + 5 || pct == 100) {
           lastPct_ = pct;
           drawScreen("CLOUD OTA", targetVersion.c_str(), pct);
@@ -169,7 +174,7 @@ public:
     http.end();
     client.stop();
 
-    if (written != total) {
+    if ((knownTotal && written != total) || (!knownTotal && written < 100000)) {
       Serial.printf("[OTA] Download incomplete (%u/%u)\n",
                     static_cast<unsigned>(written), static_cast<unsigned>(total));
       Update.abort();
