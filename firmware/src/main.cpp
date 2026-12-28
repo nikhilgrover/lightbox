@@ -161,6 +161,11 @@ void syncFromFirebase() {
     reqUrl += "&rot=" + String(gActiveRotation * 90);
     reqUrl += "&imu=" + String(imu.ax(), 2) + "," + String(imu.ay(), 2) + "," + String(imu.az(), 2);
   }
+  if (otaManager.lastError.length() > 0) {
+    String errClean = otaManager.lastError;
+    errClean.replace(" ", "_");
+    reqUrl += "&otaErr=" + errClean;
+  }
   if (xSemaphoreTake(stateMutex, 10)) {
     if (gState.hasIndoorTemp) {
       reqUrl += "&temp=" + String(gState.indoorTempF, 1);
@@ -430,7 +435,7 @@ void networkAndAudioTask(void*) {
       lastReconnectMs = millis();
       WiFi.reconnect();
     }
-    vTaskDelay(1);
+    vTaskDelay(5); // Yield smoothly to Core 0 Wi-Fi/TCP stack
   }
 }
 

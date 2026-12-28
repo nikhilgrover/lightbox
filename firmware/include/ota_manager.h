@@ -23,6 +23,7 @@
 class LightboxOtaManager {
 public:
   volatile bool inProgress = false;
+  String lastError = "";
 
   void beginLanOta(MatrixPanel_I2S_DMA* dma, const String& password, const char* hostname = "lightbox") {
     dma_ = dma;
@@ -100,12 +101,13 @@ public:
     client.setInsecure();
 
     HTTPClient http;
+    http.useHTTP10(true); // Guarantees raw unchunked binary stream + clean EOF
     http.setTimeout(15000);
     http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
     http.addHeader("Accept-Encoding", "identity");
     if (!http.begin(client, binUrl)) {
       Serial.println("[OTA] Cloud OTA begin() failed");
-      failCloud(targetVersion, "CONN ERR");
+      failCloud(targetVersion, "CONN ERR", "begin_failed");
       return false;
     }
 
@@ -115,14 +117,8 @@ public:
       Serial.printf("[OTA] Cloud OTA bad response: HTTP %d, len=%d\n", code, contentLen);
       http.end();
       client.stop();
-      failCloud(targetVersion, "BAD FILE");
+      failCloud(targetVersion, "BAD FILE", "http=" + String(code) + "_len=" + String(contentLen));
       return false;
-    }
-
-    if (expectedSha256.length() == 64) {
-      if (!Update.setSHA256(expectedSha256.c_str())) {
-        Serial.println("[OTA] Failed to set expected SHA-256");
-      }
     }
 
     size_t updateSize = (contentLen > 0) ? static_cast<size_t>(contentLen) : UPDATE_SIZE_UNKNOWN;
@@ -130,19 +126,35 @@ public:
       Serial.printf("[OTA] Update.begin(%d) failed: %s\n", contentLen, Update.errorString());
       http.end();
       client.stop();
-      failCloud(targetVersion, "NO SPACE");
+      failCloud(targetVersion, "NO SPACE", String("begin_") + Update.errorString());
       return false;
     }
 
+    // arduino-esp32 4.0 requires setSHA256() AFTER Update.begin()
+    if (expectedSha256.length() == 64) {
+      if (!Update.setSHA256(expectedSha256.c_str())) {
+        Serial.println("[OTA] Failed to set expected SHA-256");
+      }
+    }
+
     WiFiClient* stream = http.getStreamPtr();
-    uint8_t buf[2048];
+    constexpr size_t BUF_SZ = 4096;
+    uint8_t* buf = reinterpret_cast<uint8_t*>(ps_malloc(BUF_SZ));
+    if (!buf) buf = reinterpret_cast<uint8_t*>(malloc(BUF_SZ));
+    if (!buf) {
+      Update.abort();
+      http.end();
+      client.stop();
+      failCloud(targetVersion, "NO MEM", "malloc_failed");
+      return false;
+    }
     size_t written = 0;
     bool knownTotal = (contentLen > 0);
     size_t total = knownTotal ? static_cast<size_t>(contentLen) : 0;
     unsigned long lastDataMs = millis();
 
-    while ((!knownTotal || written < total) && millis() - lastDataMs < 15000) {
-      size_t toRead = knownTotal ? min<size_t>(sizeof(buf), total - written) : sizeof(buf);
+    while ((!knownTotal || written < total) && millis() - lastDataMs < 20000) {
+      size_t toRead = knownTotal ? min<size_t>(BUF_SZ, total - written) : BUF_SZ;
       int n = stream->read(buf, toRead);
       if (n > 0) {
         lastDataMs = millis();
@@ -150,10 +162,11 @@ public:
         if (w != static_cast<size_t>(n)) {
           Serial.printf("[OTA] Flash write short (%u/%d): %s\n",
                         static_cast<unsigned>(w), n, Update.errorString());
+          free(buf);
           Update.abort();
           http.end();
           client.stop();
-          failCloud(targetVersion, "WRITE ERR");
+          failCloud(targetVersion, "WRITE ERR", String("write_") + Update.errorString());
           return false;
         }
         written += w;
@@ -164,6 +177,7 @@ public:
           lastPct_ = pct;
           drawScreen("CLOUD OTA", targetVersion.c_str(), pct);
         }
+        vTaskDelay(1); // Keep LwIP/Wi-Fi task fed smoothly during 1.3MB TLS stream
       } else if (!stream->connected() && stream->available() <= 0) {
         break;
       } else {
@@ -171,6 +185,7 @@ public:
       }
     }
 
+    free(buf);
     http.end();
     client.stop();
 
@@ -178,16 +193,17 @@ public:
       Serial.printf("[OTA] Download incomplete (%u/%u)\n",
                     static_cast<unsigned>(written), static_cast<unsigned>(total));
       Update.abort();
-      failCloud(targetVersion, "NET DROP");
+      failCloud(targetVersion, "NET DROP", "got=" + String(written) + "/" + String(total));
       return false;
     }
 
     if (!Update.end(true)) {
       Serial.printf("[OTA] Update.end (or SHA-256 verify) failed: %s\n", Update.errorString());
-      failCloud(targetVersion, "VERIFY ERR");
+      failCloud(targetVersion, "VERIFY ERR", String("end_") + Update.errorString());
       return false;
     }
 
+    lastError = "";
     Serial.printf("[OTA] Cloud OTA v%s complete! Rebooting...\n", targetVersion.c_str());
     drawScreen("UPDATED!", "REBOOTING", 100);
     delay(700);
@@ -204,10 +220,11 @@ private:
     dma_->flipDMABuffer();
   }
 
-  void failCloud(const String& ver, const char* reason) {
+  void failCloud(const String& ver, const char* reason, const String& detail = "") {
     lastFailedVersion_ = ver;
+    lastError = String(reason) + (detail.length() > 0 ? ":" + detail : "");
     drawScreen("OTA FAIL", reason, 0);
-    delay(1500);
+    delay(4000);
     inProgress = false;
   }
 

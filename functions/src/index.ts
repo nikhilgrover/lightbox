@@ -52,12 +52,14 @@ export const deviceSync = onRequest({ cors: true }, async (req, res) => {
     const reportedRtc = typeof req.query.rtc === 'string' ? req.query.rtc === '1' : undefined;
     const reportedRot = req.query.rot !== undefined ? Number(req.query.rot) : NaN;
     const reportedImu = typeof req.query.imu === 'string' ? req.query.imu.slice(0, 32) : '';
+    const reportedOtaErr = typeof req.query.otaErr === 'string' ? req.query.otaErr.slice(0, 64) : '';
 
     const prevStatus = (config.deviceStatus as {
       fwVersion?: string;
       localIp?: string;
       lastSeen?: number;
       rotationDeg?: number;
+      otaError?: string;
     }) || {};
     const otaReq = config.otaRequest as
       | { targetVersion?: string; url?: string; sha256?: string; requestedAt?: number }
@@ -70,6 +72,7 @@ export const deviceSync = onRequest({ cors: true }, async (req, res) => {
       (otaCompleted ||
         reportedFw !== prevStatus.fwVersion ||
         reportedIp !== prevStatus.localIp ||
+        reportedOtaErr !== (prevStatus.otaError || '') ||
         (Number.isFinite(reportedRot) && reportedRot !== prevStatus.rotationDeg) ||
         nowMs - (prevStatus.lastSeen || 0) >= 30_000);
 
@@ -83,6 +86,7 @@ export const deviceSync = onRequest({ cors: true }, async (req, res) => {
           ...(reportedRtc !== undefined ? { rtcSynced: reportedRtc } : {}),
           ...(Number.isFinite(reportedRot) ? { rotationDeg: reportedRot } : {}),
           ...(reportedImu ? { imuVector: reportedImu } : {}),
+          ...(reportedOtaErr ? { otaError: reportedOtaErr } : {}),
           lastSeen: nowMs,
         },
       };
