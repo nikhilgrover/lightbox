@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookOpen,
   Check,
   Cloud,
   CloudOff,
@@ -59,7 +60,9 @@ import { MusicPanel } from './components/MusicPanel';
 import { CustomizerPanel } from './components/CustomizerPanel';
 import { TextPanel } from './components/TextPanel';
 import { VoiceBar } from './components/VoiceBar';
+import { HomePage } from './components/HomePage';
 
+type ViewKey = 'home' | 'controls';
 type TabKey = 'presets' | 'music' | 'text' | 'customize';
 
 const EMPTY_AUDIO: AudioFrame = {
@@ -85,6 +88,7 @@ export const App: React.FC = () => {
   const [customPresets, setCustomPresets] = useState<LightboxPreset[]>(() =>
     loadLocalCustomPresets()
   );
+  const [activeView, setActiveView] = useState<ViewKey>('home');
   const [activeTab, setActiveTab] = useState<TabKey>('presets');
   const [resolvedMode, setResolvedMode] =
     useState<Exclude<DisplayMode, 'smart_auto'>>('art');
@@ -234,6 +238,7 @@ export const App: React.FC = () => {
       .then((cb) => {
         if (cancelled) return;
         if (cb.handled) {
+          setActiveView('controls');
           setActiveTab('music');
           if (cb.error) {
             setSpotifyError(cb.error);
@@ -369,30 +374,75 @@ export const App: React.FC = () => {
     deleteCloudPreset(id).catch(() => {});
   };
 
+  const handleOpenControls = useCallback((tab?: TabKey) => {
+    if (tab) setActiveTab(tab);
+    setActiveView('controls');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
   return (
     <div className="min-h-screen bg-[#090b10] text-zinc-100 pb-14">
       {/* Top App Bar */}
       <header className="sticky top-0 z-30 backdrop-blur-xl bg-[#090b10]/85 border-b border-zinc-900">
-        <div className="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
+        <div className="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between gap-2 sm:gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveView('home');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className="flex items-center gap-2.5 text-left group"
+            title="Home & User Guide"
+          >
             <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-sky-400 via-purple-500 to-amber-400 p-[2px]">
               <div className="w-full h-full rounded-[10px] bg-zinc-950 flex items-center justify-center">
                 <Sparkles className="w-4 h-4 text-amber-400" />
               </div>
             </div>
             <div>
-              <h1 className="text-sm font-black tracking-tight text-white leading-none">
+              <h1 className="text-sm font-black tracking-tight text-white leading-none group-hover:text-amber-300 transition-colors">
                 Lightbox
               </h1>
-              <p className="text-[10px] font-mono text-zinc-400 mt-0.5 uppercase">
+              <p className="text-[10px] font-mono text-zinc-400 mt-0.5 uppercase hidden sm:block">
                 64×64 P3 Canvas • {resolvedMode}
               </p>
             </div>
-          </div>
+          </button>
+
+          {/* Primary Navigation: Guide (Home) vs Controls */}
+          <nav className="flex items-center gap-1 p-1 rounded-xl bg-zinc-900/90 border border-zinc-800">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveView('home');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                activeView === 'home'
+                  ? 'bg-zinc-800 text-amber-300 shadow'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>Home</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleOpenControls()}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                activeView === 'controls'
+                  ? 'bg-zinc-800 text-amber-300 shadow'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              <Sliders className="w-3.5 h-3.5" />
+              <span>Controls</span>
+            </button>
+          </nav>
 
           <div className="flex items-center gap-2">
             <span
-              className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono border ${
+              className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono border ${
                 firebaseLive
                   ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
                   : 'bg-zinc-900 border-zinc-800 text-zinc-400'
@@ -427,6 +477,10 @@ export const App: React.FC = () => {
         </div>
       </header>
 
+      {activeView === 'home' ? (
+        <HomePage onOpenControls={handleOpenControls} />
+      ) : (
+      <>
       {/* Main Responsive Layout: Frame Preview on Left/Top + Controls on Right/Bottom */}
       <main className="max-w-5xl mx-auto px-4 pt-6 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Left Column: Live 64x64 Shadowbox Simulator + Quick Brightness + Voice */}
@@ -701,6 +755,8 @@ export const App: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+      </>
       )}
     </div>
   );

@@ -1,67 +1,134 @@
 {
-  "hosting": {
-    "public": "web/dist",
-    "ignore": [
-      "firebase.json",
-      "**/.*",
-      "**/node_modules/**"
-    ],
-    "rewrites": [
-      {
-        "source": "/api/deviceSync",
-        "function": "deviceSync"
-      },
-      {
-        "source": "/api/mta",
-        "function": "mtaArrivals"
-      },
-      {
-        "source": "/api/spotify/exchange",
-        "function": "spotifyExchange"
-      },
-      {
-        "source": "/api/albumArt",
-        "function": "albumArt"
-      },
-      {
-        "source": "/api/voice",
-        "function": "voiceIntent"
-      },
-      {
-        "source": "**",
-        "destination": "/index.html"
-      }
-    ],
-    "headers": [
-      {
-        "source": "/assets/**",
-        "headers": [
-          {
-            "key": "Cache-Control",
-            "value": "public, max-age=31536000, immutable"
-          }
-        ]
-      },
-      {
-        "source": "/firmware/manifest.json",
-        "headers": [
-          {
-            "key": "Cache-Control",
-            "value": "no-store, no-cache, must-revalidate"
-          }
-        ]
-      },
-      {
-        "source": "/firmware/*.bin",
-        "headers": [
-          {
-            "key": "Cache-Control",
-            "value": "public, max-age=60"
-          }
-        ]
-      }
-    ]
-  },
+  "hosting": [
+    {
+      "site": "sabreena-lightbox",
+      "public": "web/dist",
+      "ignore": [
+        "firebase.json",
+        "**/.*",
+        "**/node_modules/**"
+      ],
+      "rewrites": [
+        {
+          "source": "/api/deviceSync",
+          "function": "deviceSync"
+        },
+        {
+          "source": "/api/mta",
+          "function": "mtaArrivals"
+        },
+        {
+          "source": "/api/spotify/exchange",
+          "function": "spotifyExchange"
+        },
+        {
+          "source": "/api/albumArt",
+          "function": "albumArt"
+        },
+        {
+          "source": "/api/voice",
+          "function": "voiceIntent"
+        },
+        {
+          "source": "**",
+          "destination": "/index.html"
+        }
+      ],
+      "headers": [
+        {
+          "source": "/assets/**",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "public, max-age=31536000, immutable"
+            }
+          ]
+        },
+        {
+          "source": "/firmware/manifest.json",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "no-store, no-cache, must-revalidate"
+            }
+          ]
+        },
+        {
+          "source": "/firmware/*.bin",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "public, max-age=60"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "site": "nikhil-lightbox",
+      "public": "web/dist",
+      "ignore": [
+        "firebase.json",
+        "**/.*",
+        "**/node_modules/**"
+      ],
+      "rewrites": [
+        {
+          "source": "/api/deviceSync",
+          "function": "deviceSync"
+        },
+        {
+          "source": "/api/mta",
+          "function": "mtaArrivals"
+        },
+        {
+          "source": "/api/spotify/exchange",
+          "function": "spotifyExchange"
+        },
+        {
+          "source": "/api/albumArt",
+          "function": "albumArt"
+        },
+        {
+          "source": "/api/voice",
+          "function": "voiceIntent"
+        },
+        {
+          "source": "**",
+          "destination": "/index.html"
+        }
+      ],
+      "headers": [
+        {
+          "source": "/assets/**",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "public, max-age=31536000, immutable"
+            }
+          ]
+        },
+        {
+          "source": "/firmware/manifest.json",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "no-store, no-cache, must-revalidate"
+            }
+          ]
+        },
+        {
+          "source": "/firmware/*.bin",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "public, max-age=60"
+            }
+          ]
+        }
+      ]
+    }
+  ],
   "firestore": {
     "rules": "firestore.rules",
     "indexes": "firestore.indexes.json"

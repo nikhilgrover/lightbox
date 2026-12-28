@@ -8,6 +8,7 @@ lib/
 firmware/.pio/
 firmware/.vscode/
 firmware/include/secrets.h
+web/.headline.letter
 web/public/firmware/*.bin
 *.tsbuildinfo
 *.log

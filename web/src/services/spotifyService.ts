@@ -19,6 +19,9 @@ function getDeviceId(): string {
 }
 
 function getRedirectUri(): string {
+  if (isProdHosting()) {
+    return `${window.location.origin}/`;
+  }
   return import.meta.env.VITE_SPOTIFY_REDIRECT_URI || `${window.location.origin}/`;
 }
 
