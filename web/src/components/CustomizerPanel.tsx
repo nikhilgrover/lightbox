@@ -17,6 +17,8 @@ import {
   WEATHER_PRESET_CITIES,
 } from '../services/weatherService';
 import {
+  AlertTriangle,
+  CheckCircle2,
   Clock,
   CloudSun,
   Compass,
@@ -620,7 +622,20 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 font-bold text-white">
             <Cpu className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Device & Firmware (OTA)</span>
+            <span>Device &amp; Firmware (OTA)</span>
+            {deviceTelemetry?.lastSeen && (
+              <span
+                className={`ml-1 px-1.5 py-0.5 rounded-full text-[9px] font-mono font-bold border ${
+                  Date.now() - deviceTelemetry.lastSeen < 90_000
+                    ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                    : 'bg-zinc-800 text-zinc-400 border-zinc-700'
+                }`}
+              >
+                {Date.now() - deviceTelemetry.lastSeen < 90_000
+                  ? 'ONLINE'
+                  : `SEEN ${Math.max(1, Math.round((Date.now() - deviceTelemetry.lastSeen) / 60_000))}M AGO`}
+              </span>
+            )}
           </div>
           <button
             type="button"
@@ -664,6 +679,28 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
             </p>
           </div>
         </div>
+
+        {deviceTelemetry?.otaError && (
+          <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/35 flex items-start gap-2 text-rose-200">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-rose-400 mt-0.5" />
+            <div className="min-w-0 text-[11px]">
+              <p className="font-bold text-rose-300">Last OTA Error Reported by Device</p>
+              <p className="font-mono text-rose-200/90 break-all mt-0.5">
+                {deviceTelemetry.otaError}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {!deviceTelemetry?.otaError &&
+          !pendingOta &&
+          latestManifest &&
+          deviceTelemetry?.fwVersion === latestManifest.version && (
+            <div className="px-2.5 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center gap-2 text-[11px] text-emerald-300">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+              <span>Lightbox is up to date on v{deviceTelemetry.fwVersion}.</span>
+            </div>
+          )}
 
         {pendingOta ? (
           <div className="p-3 rounded-xl bg-amber-400/10 border border-amber-400/35 flex items-center justify-between gap-2">

@@ -146,6 +146,7 @@ export interface DeviceTelemetry {
   rtcSynced?: boolean;
   rotationDeg?: number;
   imuVector?: string;
+  otaError?: string;
   lastSeen?: number;
 }
 
