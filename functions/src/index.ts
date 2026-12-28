@@ -5,9 +5,9 @@ import { getCompactWeather } from './weather';
 import {
   disconnectSpotify,
   exchangeSpotifyCode,
+  getLinkedSpotifyAccounts,
   getSpotifyAlbumArtRgb565,
   getSpotifyPlayback,
-  isSpotifyLinked,
   isSpotifyServerConfigured,
 } from './spotify';
 import { interpretVoiceTranscript } from './voice';
@@ -186,15 +186,20 @@ export const spotifyExchange = onRequest({ cors: true }, async (req, res) => {
 
     if (req.method === 'GET') {
       const configured = isSpotifyServerConfigured();
-      const connected = configured ? await isSpotifyLinked(deviceId) : false;
+      const accounts = configured ? await getLinkedSpotifyAccounts(deviceId) : [];
+      const connected = accounts.length > 0;
       const track = connected ? await getSpotifyPlayback(deviceId).catch(() => null) : null;
-      res.json({ configured, connected, track });
+      res.json({ configured, connected, accounts, track });
       return;
     }
 
     if (req.method === 'DELETE') {
-      await disconnectSpotify(deviceId);
-      res.json({ ok: true, connected: false });
+      const accountId =
+        typeof req.query.accountId === 'string' && req.query.accountId.trim()
+          ? req.query.accountId.trim()
+          : undefined;
+      const accounts = await disconnectSpotify(deviceId, accountId);
+      res.json({ ok: true, connected: accounts.length > 0, accounts });
       return;
     }
 
@@ -222,7 +227,12 @@ export const spotifyExchange = onRequest({ cors: true }, async (req, res) => {
       res.status(400).json(result);
       return;
     }
-    res.json({ ok: true, connected: true });
+    res.json({
+      ok: true,
+      connected: true,
+      account: result.account,
+      accounts: result.accounts ?? [],
+    });
   } catch (err) {
     res.status(500).json({ error: String(err) });
   }

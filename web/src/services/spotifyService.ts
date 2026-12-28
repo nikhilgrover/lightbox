@@ -1,4 +1,4 @@
-import { SpotifyTrackState } from '../types/lightbox';
+import { SpotifyLinkedAccount, SpotifyTrackState } from '../types/lightbox';
 import { extractPaletteFromImage } from '../engine/colorUtils';
 
 const TOKEN_STORAGE_KEY = 'lightbox_spotify_token';
@@ -55,22 +55,32 @@ export function clearSpotifyToken(): void {
   localStorage.removeItem(TOKEN_STORAGE_KEY);
 }
 
-export async function disconnectSpotifyAccount(): Promise<void> {
-  clearSpotifyToken();
+export async function disconnectSpotifyAccount(
+  accountId?: string
+): Promise<SpotifyLinkedAccount[]> {
+  if (!accountId) clearSpotifyToken();
   if (isProdHosting()) {
     try {
-      await fetch(`/api/spotify/exchange?deviceId=${encodeURIComponent(getDeviceId())}`, {
+      const qs = new URLSearchParams({ deviceId: getDeviceId() });
+      if (accountId) qs.set('accountId', accountId);
+      const res = await fetch(`/api/spotify/exchange?${qs.toString()}`, {
         method: 'DELETE',
       });
+      if (res.ok) {
+        const data = (await res.json()) as { accounts?: SpotifyLinkedAccount[] };
+        return data.accounts ?? [];
+      }
     } catch {
       // Ignore network error during disconnect
     }
   }
+  return [];
 }
 
 /**
- * Start Spotify OAuth 2.0 PKCE flow (speaker-agnostic: works with phone, laptop,
- * smart speaker, TV, or any Spotify Connect device).
+ * Start Spotify OAuth 2.0 PKCE flow (speaker-agnostic + multi-account household support).
+ * Uses show_dialog=true so additional household members can easily choose "Not you?"
+ * to link their own Spotify account even on a shared browser.
  */
 export async function startSpotifyLogin(): Promise<void> {
   const clientId = getClientId();
@@ -92,26 +102,46 @@ export async function startSpotifyLogin(): Promise<void> {
     redirect_uri: getRedirectUri(),
     code_challenge_method: 'S256',
     code_challenge: challenge,
-    scope: 'user-read-playback-state user-read-currently-playing',
+    scope: 'user-read-playback-state user-read-currently-playing user-read-private',
+    show_dialog: 'true',
   });
 
   window.location.href = `https://accounts.spotify.com/authorize?${params.toString()}`;
 }
 
-export async function handleSpotifyCallbackIfPresent(): Promise<boolean> {
+export interface SpotifyCallbackResult {
+  handled: boolean;
+  error?: string;
+  accounts?: SpotifyLinkedAccount[];
+}
+
+export async function handleSpotifyCallbackIfPresent(): Promise<SpotifyCallbackResult> {
   const params = new URLSearchParams(window.location.search);
+  const oauthError = params.get('error');
+  if (oauthError) {
+    localStorage.removeItem(VERIFIER_STORAGE_KEY);
+    window.history.replaceState({}, document.title, window.location.pathname);
+    return {
+      handled: true,
+      error:
+        oauthError === 'access_denied'
+          ? 'Spotify login was cancelled.'
+          : `Spotify authorization failed: ${oauthError}`,
+    };
+  }
+
   const code = params.get('code');
-  if (!code) return false;
+  if (!code) return { handled: false };
 
   const clientId = getClientId();
   const verifier = localStorage.getItem(VERIFIER_STORAGE_KEY);
-  if (!clientId || !verifier) return false;
+  if (!clientId || !verifier) return { handled: false };
 
   const redirectUri = getRedirectUri();
   const deviceId = getDeviceId();
 
-  // Prefer server-side exchange on Firebase Hosting so the refresh token is stored
-  // securely in Firestore for standalone ESP32-S3 sync even when the web app is closed.
+  // Prefer server-side exchange on Firebase Hosting so refresh tokens for all household
+  // accounts are stored securely in Firestore for standalone ESP32-S3 sync.
   if (isProdHosting()) {
     try {
       const serverRes = await fetch('/api/spotify/exchange', {
@@ -119,11 +149,20 @@ export async function handleSpotifyCallbackIfPresent(): Promise<boolean> {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ deviceId, code, redirectUri, codeVerifier: verifier }),
       });
-      if (serverRes.ok) {
-        localStorage.removeItem(VERIFIER_STORAGE_KEY);
-        window.history.replaceState({}, document.title, window.location.pathname);
-        return true;
+      const payload = (await serverRes.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        accounts?: SpotifyLinkedAccount[];
+      };
+      localStorage.removeItem(VERIFIER_STORAGE_KEY);
+      window.history.replaceState({}, document.title, window.location.pathname);
+      if (serverRes.ok && payload.ok) {
+        return { handled: true, accounts: payload.accounts };
       }
+      return {
+        handled: true,
+        error: payload.error || 'Could not link Spotify account. Ensure this email is allowlisted in Spotify Developer Dashboard.',
+      };
     } catch {
       // Fall back to direct browser PKCE exchange for local testing
     }
@@ -153,19 +192,20 @@ export async function handleSpotifyCallbackIfPresent(): Promise<boolean> {
     localStorage.setItem(TOKEN_STORAGE_KEY, JSON.stringify(token));
     localStorage.removeItem(VERIFIER_STORAGE_KEY);
     window.history.replaceState({}, document.title, window.location.pathname);
-    return true;
+    return { handled: true };
   }
-  return false;
+  return { handled: true, error: 'Spotify token exchange failed.' };
 }
 
 export interface SpotifyPollResult {
   connected: boolean;
+  accounts: SpotifyLinkedAccount[];
   track: SpotifyTrackState | null;
   pixels64: Uint8ClampedArray | null;
 }
 
 export async function fetchSpotifyCurrentlyPlaying(): Promise<SpotifyPollResult | null> {
-  // 1. On Firebase Hosting, poll server-side status so all household devices share the link
+  // 1. On Firebase Hosting, poll server-side status across all linked household accounts
   if (isProdHosting()) {
     try {
       const res = await fetch(
@@ -175,6 +215,7 @@ export async function fetchSpotifyCurrentlyPlaying(): Promise<SpotifyPollResult 
         const json = (await res.json()) as {
           configured?: boolean;
           connected?: boolean;
+          accounts?: SpotifyLinkedAccount[];
           track?: {
             isPlaying: boolean;
             trackId: string;
@@ -182,16 +223,19 @@ export async function fetchSpotifyCurrentlyPlaying(): Promise<SpotifyPollResult 
             artist: string;
             album?: string;
             deviceName?: string;
+            accountId?: string;
+            accountName?: string;
             albumArtUrl?: string;
             palette?: [string, string, string];
           } | null;
         };
+        const accounts = json.accounts ?? [];
         if (!json.connected) {
-          return { connected: false, track: null, pixels64: null };
+          return { connected: false, accounts: [], track: null, pixels64: null };
         }
         const t = json.track;
         if (!t || !t.title) {
-          return { connected: true, track: null, pixels64: null };
+          return { connected: true, accounts, track: null, pixels64: null };
         }
         let pixels64: Uint8ClampedArray | null = null;
         let extractedPalette = t.palette;
@@ -204,6 +248,7 @@ export async function fetchSpotifyCurrentlyPlaying(): Promise<SpotifyPollResult 
         }
         return {
           connected: true,
+          accounts,
           track: {
             isPlaying: Boolean(t.isPlaying),
             trackId: t.trackId,
@@ -211,6 +256,8 @@ export async function fetchSpotifyCurrentlyPlaying(): Promise<SpotifyPollResult 
             artist: t.artist,
             album: t.album || '',
             deviceName: t.deviceName || 'Spotify',
+            accountId: t.accountId,
+            accountName: t.accountName,
             albumArtUrl: t.albumArtUrl,
             extractedPalette,
             progressMs: 0,
@@ -227,23 +274,25 @@ export async function fetchSpotifyCurrentlyPlaying(): Promise<SpotifyPollResult 
 
   // 2. Local dev fallback using browser PKCE token
   const token = getStoredSpotifyToken();
-  if (!token) return { connected: false, track: null, pixels64: null };
+  if (!token) return { connected: false, accounts: [], track: null, pixels64: null };
+
+  const localAccount: SpotifyLinkedAccount = { id: 'local', displayName: 'Local Browser' };
 
   const res = await fetch('https://api.spotify.com/v1/me/player', {
     headers: { Authorization: `Bearer ${token.accessToken}` },
   });
 
   if (res.status === 204) {
-    return { connected: true, track: null, pixels64: null };
+    return { connected: true, accounts: [localAccount], track: null, pixels64: null };
   }
   if (!res.ok) {
     if (res.status === 401) clearSpotifyToken();
-    return { connected: false, track: null, pixels64: null };
+    return { connected: false, accounts: [], track: null, pixels64: null };
   }
 
   const data = await res.json();
   const item = data.item;
-  if (!item) return { connected: true, track: null, pixels64: null };
+  if (!item) return { connected: true, accounts: [localAccount], track: null, pixels64: null };
 
   const albumArtUrl: string | undefined =
     item.album?.images?.[item.album.images.length - 1]?.url || item.album?.images?.[0]?.url;
@@ -260,6 +309,7 @@ export async function fetchSpotifyCurrentlyPlaying(): Promise<SpotifyPollResult 
 
   return {
     connected: true,
+    accounts: [localAccount],
     track: {
       isPlaying: Boolean(data.is_playing),
       trackId: item.id,
@@ -267,6 +317,8 @@ export async function fetchSpotifyCurrentlyPlaying(): Promise<SpotifyPollResult 
       artist: (item.artists || []).map((a: { name: string }) => a.name).join(', '),
       album: item.album?.name || '',
       deviceName: data.device?.name || 'Spotify',
+      accountId: localAccount.id,
+      accountName: localAccount.displayName,
       albumArtUrl,
       extractedPalette,
       progressMs: data.progress_ms || 0,

@@ -22,6 +22,7 @@ import {
   LightboxPreset,
   MtaArrivalItem,
   OtaRequest,
+  SpotifyLinkedAccount,
   SpotifyTrackState,
 } from './types/lightbox';
 import {
@@ -94,10 +95,12 @@ export const App: React.FC = () => {
   const [audioFrame, setAudioFrame] = useState<AudioFrame>(EMPTY_AUDIO);
   const [micError, setMicError] = useState<string | null>(null);
 
-  // Spotify state (live API if linked on Lightbox, otherwise demo tracks for simulator)
+  // Spotify state (multi-account live API if linked on Lightbox, otherwise demo tracks for simulator)
   const [demoTrackIdx, setDemoTrackIdx] = useState(0);
   const [demoPlaying, setDemoPlaying] = useState(true);
   const [spotifyConnected, setSpotifyConnected] = useState(false);
+  const [spotifyAccounts, setSpotifyAccounts] = useState<SpotifyLinkedAccount[]>([]);
+  const [spotifyError, setSpotifyError] = useState<string | null>(null);
   const [liveSpotify, setLiveSpotify] = useState<SpotifyTrackState | null>(null);
   const [albumPixels64, setAlbumPixels64] = useState<Uint8ClampedArray | null>(null);
 
@@ -214,20 +217,36 @@ export const App: React.FC = () => {
     await cancelCloudOtaUpdate();
   }, []);
 
-  // Handle Spotify PKCE OAuth redirect & poll active playback
+  // Handle Spotify PKCE OAuth redirect & poll active playback across all household accounts
   useEffect(() => {
     let cancelled = false;
     const poll = async () => {
       const result = await fetchSpotifyCurrentlyPlaying();
       if (!cancelled && result) {
         setSpotifyConnected(result.connected);
+        setSpotifyAccounts(result.accounts);
         setLiveSpotify(result.track);
         setAlbumPixels64(result.pixels64);
       }
     };
 
     handleSpotifyCallbackIfPresent()
-      .catch(() => false)
+      .then((cb) => {
+        if (cancelled) return;
+        if (cb.handled) {
+          setActiveTab('music');
+          if (cb.error) {
+            setSpotifyError(cb.error);
+          } else {
+            setSpotifyError(null);
+            if (cb.accounts) {
+              setSpotifyAccounts(cb.accounts);
+              setSpotifyConnected(cb.accounts.length > 0);
+            }
+          }
+        }
+      })
+      .catch(() => {})
       .finally(() => {
         if (!cancelled) poll();
       });
@@ -608,10 +627,16 @@ export const App: React.FC = () => {
               audioMode={audioMode}
               spotify={effectiveSpotify}
               spotifyConnected={spotifyConnected}
-              onSpotifyDisconnected={() => {
-                setSpotifyConnected(false);
-                setLiveSpotify(null);
-                setAlbumPixels64(null);
+              spotifyAccounts={spotifyAccounts}
+              spotifyError={spotifyError}
+              onSpotifyAccountsChanged={(remaining) => {
+                setSpotifyAccounts(remaining);
+                setSpotifyConnected(remaining.length > 0);
+                setSpotifyError(null);
+                if (remaining.length === 0) {
+                  setLiveSpotify(null);
+                  setAlbumPixels64(null);
+                }
               }}
               micError={micError}
               onUpdateConfig={updateConfig}

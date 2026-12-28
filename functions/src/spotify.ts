@@ -8,6 +8,11 @@ const jpeg = require('jpeg-js') as {
   };
 };
 
+export interface SpotifyAccountSummary {
+  id: string;
+  displayName: string;
+}
+
 export interface CompactSpotifyState {
   isPlaying: boolean;
   trackId: string;
@@ -15,19 +20,39 @@ export interface CompactSpotifyState {
   artist: string;
   album: string;
   deviceName: string;
+  accountId?: string;
+  accountName?: string;
   albumArtUrl?: string;
   palette?: [string, string, string];
 }
 
-interface SpotifySecretDoc {
+interface SpotifyAccountSecret {
+  id: string;
+  displayName: string;
   refreshToken: string;
   accessToken?: string;
   expiresAt?: number;
   authMode?: 'pkce' | 'confidential';
+  updatedAt?: number;
+}
+
+interface SpotifySecretDoc {
+  accounts?: Record<string, SpotifyAccountSecret>;
+  // Legacy single-account fields (auto-migrated seamlessly into `accounts`)
+  refreshToken?: string;
+  accessToken?: string;
+  expiresAt?: number;
+  authMode?: 'pkce' | 'confidential';
+  updatedAt?: number;
 }
 
 const paletteCache = new Map<string, [string, string, string]>();
 const artRgb565Cache = new Map<string, Buffer>();
+
+function sanitizeAccountKey(rawId: string): string {
+  const cleaned = rawId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+  return cleaned || `acct_${Date.now()}`;
+}
 
 function rgbToHex(r: number, g: number, b: number): string {
   const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
@@ -95,10 +120,14 @@ async function extractPaletteFromJpegUrl(
     }
 
     // Lift dark/moody album covers so LED matrix waves & EQ bars always stay vivid
-    const liftToMinPeak = (r: number, g: number, b: number, minPeak: number): [number, number, number] => {
+    const liftToMinPeak = (
+      r: number,
+      g: number,
+      b: number,
+      minPeak: number
+    ): [number, number, number] => {
       const peak = Math.max(r, g, b);
       if (peak < 18) {
-        // Near-black cover fallback: tasteful warm-cyan LED accent
         return minPeak > 190 ? [251, 191, 36] : [56, 189, 248];
       }
       if (peak >= minPeak) return [r, g, b];
@@ -138,21 +167,25 @@ export function isSpotifyServerConfigured(): boolean {
   return Boolean(process.env.SPOTIFY_CLIENT_ID);
 }
 
-export async function isSpotifyLinked(deviceId: string): Promise<boolean> {
-  const snap = await admin
-    .firestore()
-    .doc(`devices/${deviceId}/secrets/spotify`)
-    .get();
-  if (!snap.exists) return false;
-  const data = snap.data() as SpotifySecretDoc | undefined;
-  return Boolean(data?.refreshToken || data?.accessToken);
-}
-
-export async function disconnectSpotify(deviceId: string): Promise<void> {
-  await admin
-    .firestore()
-    .doc(`devices/${deviceId}/secrets/spotify`)
-    .delete();
+async function fetchSpotifyProfile(
+  accessToken: string
+): Promise<{ id: string; displayName: string } | null> {
+  try {
+    const res = await fetch('https://api.spotify.com/v1/me', {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      id?: string;
+      display_name?: string | null;
+    };
+    const rawId = data.id?.trim();
+    if (!rawId) return null;
+    const displayName = (data.display_name || rawId).trim().slice(0, 32);
+    return { id: sanitizeAccountKey(rawId), displayName };
+  } catch {
+    return null;
+  }
 }
 
 async function refreshAccessToken(
@@ -195,38 +228,160 @@ async function refreshAccessToken(
   return null;
 }
 
-async function getValidAccessToken(deviceId: string): Promise<string | null> {
+/**
+ * Loads all linked household Spotify accounts for this Lightbox.
+ * Seamlessly auto-migrates a legacy single-account secret doc into `accounts`
+ * so existing links keep working with zero re-authentication.
+ */
+async function loadAndMigrateAccounts(
+  deviceId: string
+): Promise<Record<string, SpotifyAccountSecret>> {
+  const ref = admin.firestore().doc(`devices/${deviceId}/secrets/spotify`);
+  const snap = await ref.get();
+  if (!snap.exists) return {};
+
+  const data = snap.data() as SpotifySecretDoc | undefined;
+  if (!data) return {};
+
+  const accounts: Record<string, SpotifyAccountSecret> = { ...(data.accounts || {}) };
+
+  // Migrate legacy top-level refreshToken/accessToken if present
+  if (data.refreshToken || data.accessToken) {
+    let token = data.accessToken;
+    let expiresAt = data.expiresAt || 0;
+    let refreshToken = data.refreshToken || '';
+
+    const clientId = process.env.SPOTIFY_CLIENT_ID;
+    const clientSecret = process.env.SPOTIFY_CLIENT_SECRET;
+    if ((!token || expiresAt <= Date.now() + 60_000) && refreshToken && clientId) {
+      const refreshed = await refreshAccessToken(
+        clientId,
+        clientSecret,
+        refreshToken,
+        data.authMode !== 'confidential'
+      );
+      if (refreshed) {
+        token = refreshed.access_token;
+        expiresAt = Date.now() + refreshed.expires_in * 1000;
+        if (refreshed.refresh_token) refreshToken = refreshed.refresh_token;
+      }
+    }
+
+    const profile = token ? await fetchSpotifyProfile(token) : null;
+    const key = profile?.id || 'primary';
+    const displayName = profile?.displayName || 'Spotify Account';
+
+    if (!accounts[key]) {
+      accounts[key] = {
+        id: key,
+        displayName,
+        refreshToken,
+        ...(token ? { accessToken: token } : {}),
+        ...(expiresAt ? { expiresAt } : {}),
+        authMode: data.authMode || 'pkce',
+        updatedAt: data.updatedAt || Date.now(),
+      };
+    }
+
+    await ref.set(
+      {
+        accounts,
+        refreshToken: admin.firestore.FieldValue.delete(),
+        accessToken: admin.firestore.FieldValue.delete(),
+        expiresAt: admin.firestore.FieldValue.delete(),
+        authMode: admin.firestore.FieldValue.delete(),
+      },
+      { merge: true }
+    );
+  }
+
+  return accounts;
+}
+
+export async function getLinkedSpotifyAccounts(
+  deviceId: string
+): Promise<SpotifyAccountSummary[]> {
+  const accounts = await loadAndMigrateAccounts(deviceId);
+  return Object.values(accounts)
+    .filter((a) => Boolean(a.refreshToken || a.accessToken))
+    .sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0))
+    .map((a) => ({
+      id: a.id,
+      displayName: a.displayName || a.id,
+    }));
+}
+
+export async function isSpotifyLinked(deviceId: string): Promise<boolean> {
+  const list = await getLinkedSpotifyAccounts(deviceId);
+  return list.length > 0;
+}
+
+export async function disconnectSpotify(
+  deviceId: string,
+  accountId?: string
+): Promise<SpotifyAccountSummary[]> {
+  const ref = admin.firestore().doc(`devices/${deviceId}/secrets/spotify`);
+
+  if (!accountId) {
+    await ref.delete();
+    return [];
+  }
+
+  const accounts = await loadAndMigrateAccounts(deviceId);
+  const key = sanitizeAccountKey(accountId);
+  if (!accounts[key]) {
+    return Object.values(accounts).map((a) => ({ id: a.id, displayName: a.displayName }));
+  }
+
+  delete accounts[key];
+  const remaining = Object.values(accounts);
+  if (remaining.length === 0) {
+    await ref.delete();
+    return [];
+  }
+
+  await ref.update(
+    new admin.firestore.FieldPath('accounts', key),
+    admin.firestore.FieldValue.delete()
+  );
+  return remaining
+    .sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0))
+    .map((a) => ({ id: a.id, displayName: a.displayName || a.id }));
+}
+
+async function getValidAccountAccessToken(
+  deviceId: string,
+  account: SpotifyAccountSecret
+): Promise<string | null> {
   const clientId = process.env.SPOTIFY_CLIENT_ID;
   const clientSecret = process.env.SPOTIFY_CLIENT_SECRET;
   if (!clientId) return null;
 
-  const ref = admin.firestore().doc(`devices/${deviceId}/secrets/spotify`);
-  const snap = await ref.get();
-  if (!snap.exists) return null;
-
-  const data = snap.data() as SpotifySecretDoc;
-  if (data.accessToken && data.expiresAt && data.expiresAt > Date.now() + 60_000) {
-    return data.accessToken;
+  if (account.accessToken && account.expiresAt && account.expiresAt > Date.now() + 60_000) {
+    return account.accessToken;
   }
 
-  if (!data.refreshToken) return null;
+  if (!account.refreshToken) return null;
 
   const json = await refreshAccessToken(
     clientId,
     clientSecret,
-    data.refreshToken,
-    data.authMode !== 'confidential'
+    account.refreshToken,
+    account.authMode !== 'confidential'
   );
   if (!json) return null;
 
-  await ref.set(
-    {
-      accessToken: json.access_token,
-      expiresAt: Date.now() + json.expires_in * 1000,
-      ...(json.refresh_token ? { refreshToken: json.refresh_token } : {}),
-    },
-    { merge: true }
-  );
+  const updated: SpotifyAccountSecret = {
+    ...account,
+    accessToken: json.access_token,
+    expiresAt: Date.now() + json.expires_in * 1000,
+    ...(json.refresh_token ? { refreshToken: json.refresh_token } : {}),
+  };
+
+  await admin
+    .firestore()
+    .doc(`devices/${deviceId}/secrets/spotify`)
+    .set({ accounts: { [account.id]: updated } }, { merge: true });
 
   return json.access_token;
 }
@@ -236,12 +391,20 @@ export async function exchangeSpotifyCode(
   code: string,
   redirectUri: string,
   codeVerifier?: string
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{
+  ok: boolean;
+  error?: string;
+  account?: SpotifyAccountSummary;
+  accounts?: SpotifyAccountSummary[];
+}> {
   const clientId = process.env.SPOTIFY_CLIENT_ID;
   const clientSecret = process.env.SPOTIFY_CLIENT_SECRET;
   if (!clientId) {
     return { ok: false, error: 'SPOTIFY_CLIENT_ID is not configured on Functions.' };
   }
+
+  // Ensure any legacy single-account link is preserved before adding another account
+  const existing = await loadAndMigrateAccounts(deviceId);
 
   const body = new URLSearchParams({
     grant_type: 'authorization_code',
@@ -280,21 +443,44 @@ export async function exchangeSpotifyCode(
     expires_in: number;
   };
 
+  const profile = await fetchSpotifyProfile(json.access_token);
+  const existingCount = Object.keys(existing).length;
+  const key = profile?.id || sanitizeAccountKey(`acct_${Date.now()}`);
+  const displayName = profile?.displayName || `Spotify Account ${existingCount + 1}`;
+  const prev = existing[key];
+
+  const savedAccount: SpotifyAccountSecret = {
+    id: key,
+    displayName,
+    accessToken: json.access_token,
+    refreshToken: json.refresh_token || prev?.refreshToken || '',
+    expiresAt: Date.now() + json.expires_in * 1000,
+    authMode: codeVerifier ? 'pkce' : 'confidential',
+    updatedAt: Date.now(),
+  };
+
   await admin
     .firestore()
     .doc(`devices/${deviceId}/secrets/spotify`)
     .set(
       {
-        accessToken: json.access_token,
-        expiresAt: Date.now() + json.expires_in * 1000,
-        authMode: codeVerifier ? 'pkce' : 'confidential',
-        ...(json.refresh_token ? { refreshToken: json.refresh_token } : {}),
-        updatedAt: Date.now(),
+        accounts: {
+          [key]: savedAccount,
+        },
       },
       { merge: true }
     );
 
-  return { ok: true };
+  const mergedAccounts = { ...existing, [key]: savedAccount };
+  const summaries = Object.values(mergedAccounts)
+    .sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0))
+    .map((a) => ({ id: a.id, displayName: a.displayName || a.id }));
+
+  return {
+    ok: true,
+    account: { id: key, displayName },
+    accounts: summaries,
+  };
 }
 
 /**
@@ -346,10 +532,11 @@ export async function getSpotifyAlbumArtRgb565(
   }
 }
 
-export async function getSpotifyPlayback(
-  deviceId: string
+async function fetchAccountPlayback(
+  deviceId: string,
+  account: SpotifyAccountSecret
 ): Promise<CompactSpotifyState | null> {
-  const token = await getValidAccessToken(deviceId);
+  const token = await getValidAccountAccessToken(deviceId, account);
   if (!token) return null;
 
   const res = await fetch('https://api.spotify.com/v1/me/player', {
@@ -357,14 +544,7 @@ export async function getSpotifyPlayback(
   });
 
   if (res.status === 204 || !res.ok) {
-    return {
-      isPlaying: false,
-      trackId: '',
-      title: '',
-      artist: '',
-      album: '',
-      deviceName: '',
-    };
+    return null;
   }
 
   const data = (await res.json()) as {
@@ -396,7 +576,44 @@ export async function getSpotifyPlayback(
       .slice(0, 48),
     album: (data.item.album?.name ?? '').slice(0, 48),
     deviceName: data.device?.name ?? 'Spotify',
+    accountId: account.id,
+    accountName: account.displayName || account.id,
     albumArtUrl,
     palette,
+  };
+}
+
+/**
+ * Polls all linked household Spotify accounts in parallel and returns:
+ * 1. Whichever account is actively playing right now, OR
+ * 2. A paused track if one is cued up, OR
+ * 3. An empty idle state if accounts are linked but nothing is playing.
+ */
+export async function getSpotifyPlayback(
+  deviceId: string
+): Promise<CompactSpotifyState | null> {
+  const accountsMap = await loadAndMigrateAccounts(deviceId);
+  const accounts = Object.values(accountsMap).filter((a) =>
+    Boolean(a.refreshToken || a.accessToken)
+  );
+  if (accounts.length === 0) return null;
+
+  const results = await Promise.all(
+    accounts.map((acct) => fetchAccountPlayback(deviceId, acct).catch(() => null))
+  );
+
+  const active = results.find((r) => r && r.isPlaying && r.title);
+  if (active) return active;
+
+  const paused = results.find((r) => r && r.title);
+  if (paused) return paused;
+
+  return {
+    isPlaying: false,
+    trackId: '',
+    title: '',
+    artist: '',
+    album: '',
+    deviceName: '',
   };
 }

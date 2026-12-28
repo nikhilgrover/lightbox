@@ -104,6 +104,11 @@ export interface LightboxPreset {
   patch: Partial<LightboxConfig>;
 }
 
+export interface SpotifyLinkedAccount {
+  id: string;
+  displayName: string;
+}
+
 export interface SpotifyTrackState {
   isPlaying: boolean;
   trackId: string;
@@ -111,6 +116,8 @@ export interface SpotifyTrackState {
   artist: string;
   album: string;
   deviceName: string;
+  accountId?: string;
+  accountName?: string;
   albumArtUrl?: string;
   extractedPalette?: [string, string, string];
   progressMs: number;
