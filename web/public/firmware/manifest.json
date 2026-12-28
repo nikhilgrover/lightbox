@@ -1,8 +1,8 @@
 {
-  "version": "1.2.1",
+  "version": "1.2.2",
   "url": "https://nikhil-lightbox.web.app/firmware/latest.bin",
-  "size": 1361392,
-  "sha256": "0a55295f60a57872189849117c9b5cf3364867009009ec6dc5e7158f8d8fb6d5",
-  "notes": "Phase B calibrated IMU orientation and WiFi low-latency OTA",
-  "publishedAt": "2026-12-27T23:00:22Z"
+  "size": 1362080,
+  "sha256": "761f399ab281c18322a034db7c13f005c3d15a56ff0e2c7a09e44f3c07e26719",
+  "notes": "Outdoor weather & city on Clock + calibrated IMU & low-latency OTA",
+  "publishedAt": "2026-12-28T01:11:03Z"
 }

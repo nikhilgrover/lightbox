@@ -44,6 +44,13 @@ export type ClockStyle =
   | 'analog_glow'
   | 'ambient_split';
 
+export interface WeatherConfig {
+  label: string;    // Short label shown on 64x64 matrix (e.g. "BROOKLYN", "NYC")
+  cityName: string; // Full display name in web UI (e.g. "Brooklyn, NY")
+  lat: number;
+  lon: number;
+}
+
 export interface MtaConfig {
   stationId: string;
   stationName: string;
@@ -78,7 +85,8 @@ export interface LightboxConfig {
   audioSensitivity: number; // 0.3 - 2.5
   clockStyle: ClockStyle;
   clock24h: boolean;
-  showIndoorTemp: boolean;
+  showIndoorTemp: boolean;  // Toggles outdoor weather & location bar on Clock
+  weather?: WeatherConfig;
   rotationMode?: 'auto' | '0' | '90' | '180' | '270';
   tapToCycle?: boolean;
   text: TextConfig;

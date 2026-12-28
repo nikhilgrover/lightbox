@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ArtPattern,
   ClockStyle,
@@ -11,13 +11,22 @@ import {
 } from '../types/lightbox';
 import { CURATED_PALETTES, NYC_STATIONS } from '../data/presets';
 import {
+  GeocodedCity,
+  OutdoorWeatherReading,
+  searchWeatherLocations,
+  WEATHER_PRESET_CITIES,
+} from '../services/weatherService';
+import {
   Clock,
+  CloudSun,
   Compass,
   Cpu,
   DownloadCloud,
   Loader2,
+  MapPin,
   Palette,
   RefreshCw,
+  Search,
   Sliders,
   TrainFront,
   Wand2,
@@ -27,6 +36,7 @@ interface CustomizerPanelProps {
   config: LightboxConfig;
   mtaArrivals: MtaArrivalItem[];
   mtaIsLive: boolean;
+  outdoorWeather: OutdoorWeatherReading | null;
   deviceTelemetry: DeviceTelemetry | null;
   pendingOta: OtaRequest | null;
   latestManifest: FirmwareManifest | null;
@@ -68,6 +78,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
   config,
   mtaArrivals,
   mtaIsLive,
+  outdoorWeather,
   deviceTelemetry,
   pendingOta,
   latestManifest,
@@ -77,6 +88,23 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
   onCancelCloudOta,
   onRefreshManifest,
 }) => {
+  const [cityQuery, setCityQuery] = useState('');
+  const [cityResults, setCityResults] = useState<GeocodedCity[]>([]);
+  const [searchingCity, setSearchingCity] = useState(false);
+
+  const activeWeather = config.weather || WEATHER_PRESET_CITIES[0];
+
+  const handleSearchCity = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (cityQuery.trim().length < 2) return;
+    setSearchingCity(true);
+    try {
+      const results = await searchWeatherLocations(cityQuery);
+      setCityResults(results);
+    } finally {
+      setSearchingCity(false);
+    }
+  };
   const updatePaletteStop = (idx: 0 | 1 | 2, color: string) => {
     const next: [string, string, string] = [...config.palette];
     next[idx] = color;
@@ -282,8 +310,126 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
               onChange={(e) => onUpdateConfig({ showIndoorTemp: e.target.checked })}
               className="accent-amber-400"
             />
-            Show SHTC3 Room Temp
+            Show Outdoor Weather &amp; City
           </label>
+        </div>
+
+        {/* Outdoor Weather Location Picker (Open-Meteo Live) */}
+        <div className="pt-2 border-t border-zinc-800/80 space-y-2">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="flex items-center gap-1.5 font-semibold text-zinc-300">
+              <CloudSun className="w-3.5 h-3.5 text-amber-400" />
+              <span>Outdoor Weather Location</span>
+            </span>
+            {outdoorWeather && (
+              <span className="font-mono font-bold text-emerald-400">
+                {outdoorWeather.tempF}°F {outdoorWeather.label}
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {WEATHER_PRESET_CITIES.map((city) => {
+              const isSelected =
+                Math.abs(activeWeather.lat - city.lat) < 0.02 &&
+                Math.abs(activeWeather.lon - city.lon) < 0.02;
+              return (
+                <button
+                  key={city.label}
+                  type="button"
+                  onClick={() => {
+                    onUpdateConfig({ weather: city, showIndoorTemp: true });
+                    setCityResults([]);
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                    isSelected
+                      ? 'bg-amber-400/20 border-amber-400/60 text-amber-300'
+                      : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {city.cityName}
+                </button>
+              );
+            })}
+          </div>
+
+          <form onSubmit={handleSearchCity} className="flex gap-1.5">
+            <input
+              type="text"
+              value={cityQuery}
+              onChange={(e) => setCityQuery(e.target.value)}
+              placeholder="Search any city (e.g. Chicago, Austin)..."
+              className="flex-1 px-2.5 py-1.5 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-amber-400"
+            />
+            <button
+              type="submit"
+              disabled={searchingCity}
+              className="px-2.5 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold text-zinc-200 inline-flex items-center gap-1"
+            >
+              {searchingCity ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Search className="w-3.5 h-3.5" />
+              )}
+              <span>Find</span>
+            </button>
+          </form>
+
+          {cityResults.length > 0 && (
+            <div className="space-y-1">
+              {cityResults.map((r, idx) => (
+                <button
+                  key={`${r.lat}-${r.lon}-${idx}`}
+                  type="button"
+                  onClick={() => {
+                    onUpdateConfig({
+                      weather: {
+                        label: r.suggestedLabel,
+                        cityName: [r.name, r.admin1].filter(Boolean).join(', '),
+                        lat: r.lat,
+                        lon: r.lon,
+                      },
+                      showIndoorTemp: true,
+                    });
+                    setCityResults([]);
+                    setCityQuery('');
+                  }}
+                  className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-left text-[11px] text-zinc-200"
+                >
+                  <span className="flex items-center gap-1.5 truncate">
+                    <MapPin className="w-3 h-3 text-amber-400 shrink-0" />
+                    <span className="truncate">
+                      {r.name}
+                      {r.admin1 ? `, ${r.admin1}` : ''}
+                      {r.country ? ` (${r.country})` : ''}
+                    </span>
+                  </span>
+                  <span className="font-mono text-[10px] text-amber-300 shrink-0 ml-2">
+                    {r.suggestedLabel}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="flex items-center gap-2 text-[11px]">
+            <span className="text-zinc-400 shrink-0">Display Label:</span>
+            <input
+              type="text"
+              maxLength={10}
+              value={activeWeather.label}
+              onChange={(e) =>
+                onUpdateConfig({
+                  weather: {
+                    ...activeWeather,
+                    label: e.target.value.toUpperCase().slice(0, 10),
+                  },
+                })
+              }
+              className="w-28 px-2 py-1 rounded-lg bg-zinc-950 border border-zinc-800 font-mono text-xs text-white uppercase focus:outline-none focus:border-amber-400"
+            />
+            <span className="text-zinc-500 truncate">{activeWeather.cityName}</span>
+          </div>
         </div>
       </div>
 
@@ -506,7 +652,7 @@ export const CustomizerPanel: React.FC<CustomizerPanelProps> = ({
             </p>
           </div>
           <div className="p-2.5 rounded-xl bg-zinc-950/90 border border-zinc-800/80">
-            <p className="text-zinc-500">Onboard SHTC3</p>
+            <p className="text-zinc-500">Board Temp (PCB)</p>
             <p className="font-mono text-zinc-300 mt-0.5">
               {deviceTelemetry?.indoorTempF !== undefined
                 ? `${Math.round(deviceTelemetry.indoorTempF)}°F${

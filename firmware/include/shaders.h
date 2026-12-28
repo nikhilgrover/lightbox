@@ -601,13 +601,17 @@ inline void renderClock(MatrixPanel_I2S_DMA* dma, const LightboxState& st, float
   int dateX = max(2, (64 - dateW) / 2);
   drawText3x5(dma, dateBuf, dateX, startY + 20, st.palette[2], true);
 
-  // Live onboard SHTC3 indoor room temperature readout ("72°F HOME")
-  if (st.showIndoorTemp && st.hasIndoorTemp) {
-    char tempBuf[16];
-    snprintf(tempBuf, sizeof(tempBuf), "%d^F HOME", static_cast<int>(roundf(st.indoorTempF)));
+  // Live outdoor weather & location readout (e.g. "38°F BROOKLYN")
+  if (st.showIndoorTemp && st.hasOutdoorWeather) {
+    String lbl = st.outdoorLabel.length() > 0 ? st.outdoorLabel : String("NYC");
+    lbl.toUpperCase();
+    lbl.trim();
+    if (lbl.length() > 10) lbl = lbl.substring(0, 10);
+    char tempBuf[24];
+    snprintf(tempBuf, sizeof(tempBuf), "%d^F %s", st.outdoorTempF, lbl.c_str());
     int tempW = strlen(tempBuf) * 4 - 1;
-    int tempX = max(2, (64 - tempW) / 2);
-    drawText3x5(dma, tempBuf, tempX, 54, {205, 215, 228}, true);
+    int tempX = max(1, (64 - tempW) / 2);
+    drawText3x5(dma, tempBuf, tempX, 54, {205, 215, 228}, true, 1, 62);
   }
 }
 

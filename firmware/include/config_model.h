@@ -2,7 +2,7 @@
 #include <Arduino.h>
 
 #ifndef LIGHTBOX_FW_VERSION
-  #define LIGHTBOX_FW_VERSION "1.2.1"
+  #define LIGHTBOX_FW_VERSION "1.2.2"
 #endif
 
 struct Rgb8 {
@@ -36,10 +36,15 @@ struct LightboxState {
   String musicStyle = "audio_waves"; // audio_waves | spectrum | radial | album_eq | beat_aurora
   String clockStyle = "minimal_wave";
   bool clock24h = false;
-  bool showIndoorTemp = true;
+  bool showIndoorTemp = true;     // Controls outdoor weather & location bar on Clock
   bool hasIndoorTemp = false;
   float indoorTempF = 70.0f;
   float indoorHumidity = 45.0f;
+
+  // Live outdoor weather synced from Firebase Functions (Open-Meteo)
+  bool hasOutdoorWeather = false;
+  int outdoorTempF = 0;
+  String outdoorLabel = "BROOKLYN";
 
   uint8_t brightness = 68;        // 5..100 (scaled safely to MAX_SAFE_BRIGHTNESS)
   float speed = 1.0f;

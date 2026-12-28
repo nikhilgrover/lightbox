@@ -270,6 +270,13 @@ void syncFromFirebase() {
         gState.spotifyPlaying = false;
       }
 
+      JsonObject wx = doc["weather"];
+      if (!wx.isNull() && !wx["tempF"].isNull()) {
+        gState.outdoorTempF = wx["tempF"] | 0;
+        gState.outdoorLabel = String((const char*)(wx["label"] | "BROOKLYN"));
+        gState.hasOutdoorWeather = true;
+      }
+
       JsonObject ota = doc["ota"];
       if (!ota.isNull() && !ota["version"].isNull() && !ota["url"].isNull()) {
         gState.pendingOtaVersion = String((const char*)(ota["version"] | ""));

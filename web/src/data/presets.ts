@@ -85,6 +85,12 @@ export const DEFAULT_CONFIG: LightboxConfig = {
   clockStyle: 'minimal_wave',
   clock24h: false,
   showIndoorTemp: true,
+  weather: {
+    label: 'BROOKLYN',
+    cityName: 'Brooklyn, NY',
+    lat: 40.6845,
+    lon: -73.9779,
+  },
   rotationMode: '0',
   tapToCycle: true,
   text: {

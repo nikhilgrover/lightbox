@@ -1,6 +1,7 @@
 import * as admin from 'firebase-admin';
 import { onRequest } from 'firebase-functions/v2/https';
 import { getCompactMtaArrivals } from './mta';
+import { getCompactWeather } from './weather';
 import {
   disconnectSpotify,
   exchangeSpotifyCode,
@@ -114,7 +115,17 @@ export const deviceSync = onRequest({ cors: true }, async (req, res) => {
       direction: 'N',
     };
 
-    const [spotify, mta] = await Promise.all([
+    const weatherCfg = (config.weather as {
+      lat?: number;
+      lon?: number;
+      label?: string;
+    }) || {
+      lat: 40.6845,
+      lon: -73.9779,
+      label: 'BROOKLYN',
+    };
+
+    const [spotify, mta, weather] = await Promise.all([
       getSpotifyPlayback(deviceId).catch(() => null),
       getCompactMtaArrivals(
         mtaCfg.stopIds || ['235', 'D24', 'R31'],
@@ -122,6 +133,11 @@ export const deviceSync = onRequest({ cors: true }, async (req, res) => {
         mtaCfg.direction || 'N',
         4
       ).catch(() => []),
+      getCompactWeather(
+        weatherCfg.lat ?? 40.6845,
+        weatherCfg.lon ?? -73.9779,
+        weatherCfg.label || 'BROOKLYN'
+      ).catch(() => null),
     ]);
 
     res.json({
@@ -129,6 +145,7 @@ export const deviceSync = onRequest({ cors: true }, async (req, res) => {
       config,
       spotify,
       mta,
+      ...(weather ? { weather } : {}),
       ...(ota ? { ota } : {}),
     });
   } catch (err) {

@@ -44,6 +44,11 @@ import {
 } from './services/firebase';
 import { fetchLiveMtaArrivals, getFallbackMtaArrivals } from './services/mtaService';
 import {
+  fetchOutdoorWeather,
+  OutdoorWeatherReading,
+  WEATHER_PRESET_CITIES,
+} from './services/weatherService';
+import {
   fetchSpotifyCurrentlyPlaying,
   handleSpotifyCallbackIfPresent,
 } from './services/spotifyService';
@@ -101,6 +106,9 @@ export const App: React.FC = () => {
     getFallbackMtaArrivals(DEFAULT_CONFIG.mta)
   );
   const [mtaIsLive, setMtaIsLive] = useState(false);
+
+  // Live outdoor weather state (Open-Meteo)
+  const [outdoorWeather, setOutdoorWeather] = useState<OutdoorWeatherReading | null>(null);
 
   // Device telemetry & Cloud OTA state
   const [deviceTelemetry, setDeviceTelemetry] = useState<DeviceTelemetry | null>(null);
@@ -249,6 +257,31 @@ export const App: React.FC = () => {
     };
   }, [config.mta]);
 
+  // Poll live outdoor weather from Open-Meteo every 10 minutes (and on city change)
+  const weatherLat = config.weather?.lat ?? WEATHER_PRESET_CITIES[0].lat;
+  const weatherLon = config.weather?.lon ?? WEATHER_PRESET_CITIES[0].lon;
+  const weatherLabel = config.weather?.label ?? WEATHER_PRESET_CITIES[0].label;
+  const weatherCityName = config.weather?.cityName ?? WEATHER_PRESET_CITIES[0].cityName;
+
+  useEffect(() => {
+    let cancelled = false;
+    const refreshWeather = async () => {
+      const res = await fetchOutdoorWeather({
+        lat: weatherLat,
+        lon: weatherLon,
+        label: weatherLabel,
+        cityName: weatherCityName,
+      });
+      if (!cancelled && res) setOutdoorWeather(res);
+    };
+    refreshWeather();
+    const id = setInterval(refreshWeather, 10 * 60_000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [weatherLat, weatherLon, weatherLabel, weatherCityName]);
+
   // Cleanup mic on unmount
   useEffect(() => {
     const analyzer = analyzerRef.current;
@@ -385,6 +418,8 @@ export const App: React.FC = () => {
             spotify={effectiveSpotify}
             albumPixels64={albumPixels64}
             mtaArrivals={mtaArrivals}
+            outdoorTempF={outdoorWeather?.tempF}
+            outdoorLabel={outdoorWeather?.label || weatherLabel}
             onAudioSample={setAudioFrame}
             onResolvedMode={setResolvedMode}
           />
@@ -596,6 +631,7 @@ export const App: React.FC = () => {
               config={config}
               mtaArrivals={mtaArrivals}
               mtaIsLive={mtaIsLive}
+              outdoorWeather={outdoorWeather}
               deviceTelemetry={deviceTelemetry}
               pendingOta={pendingOta}
               latestManifest={latestManifest}

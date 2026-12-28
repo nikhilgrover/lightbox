@@ -18,6 +18,8 @@ interface MatrixSimulatorProps {
   spotify: SpotifyTrackState | null;
   albumPixels64: Uint8ClampedArray | null;
   mtaArrivals: MtaArrivalItem[];
+  outdoorTempF?: number;
+  outdoorLabel?: string;
   onAudioSample: (frame: AudioFrame) => void;
   onResolvedMode: (mode: Exclude<DisplayMode, 'smart_auto'>) => void;
 }
@@ -28,6 +30,8 @@ export const MatrixSimulator: React.FC<MatrixSimulatorProps> = ({
   spotify,
   albumPixels64,
   mtaArrivals,
+  outdoorTempF,
+  outdoorLabel,
   onAudioSample,
   onResolvedMode,
 }) => {
@@ -42,6 +46,8 @@ export const MatrixSimulator: React.FC<MatrixSimulatorProps> = ({
     spotify,
     albumPixels64,
     mtaArrivals,
+    outdoorTempF,
+    outdoorLabel,
     diffuserView,
     onAudioSample,
     onResolvedMode,
@@ -51,6 +57,8 @@ export const MatrixSimulator: React.FC<MatrixSimulatorProps> = ({
     spotify,
     albumPixels64,
     mtaArrivals,
+    outdoorTempF,
+    outdoorLabel,
     diffuserView,
     onAudioSample,
     onResolvedMode,
@@ -69,6 +77,8 @@ export const MatrixSimulator: React.FC<MatrixSimulatorProps> = ({
         spotify: sp,
         albumPixels64: albumPx,
         mtaArrivals: mta,
+        outdoorTempF: outTemp,
+        outdoorLabel: outLbl,
         diffuserView: view,
         onAudioSample: emitAudio,
         onResolvedMode: emitMode,
@@ -87,7 +97,8 @@ export const MatrixSimulator: React.FC<MatrixSimulatorProps> = ({
         spotify: sp,
         albumPixels64: albumPx,
         mtaArrivals: mta,
-        indoorTempF: 71,
+        outdoorTempF: outTemp,
+        outdoorLabel: outLbl,
       });
 
       if (resolvedMode !== lastMode) {

@@ -24,7 +24,8 @@ export interface RenderContext {
   spotify: SpotifyTrackState | null;
   albumPixels64: Uint8ClampedArray | null;
   mtaArrivals: MtaArrivalItem[];
-  indoorTempF?: number;
+  outdoorTempF?: number;
+  outdoorLabel?: string;
 }
 
 export function resolveEffectiveMode(
@@ -517,7 +518,7 @@ export class MatrixRenderer {
   }
 
   private renderClock(ctx: RenderContext, palette: [RGB, RGB, RGB], now: Date) {
-    const { config, nowMs, indoorTempF } = ctx;
+    const { config, nowMs, outdoorTempF, outdoorLabel } = ctx;
     const rawHours = now.getHours();
     const hours = config.clock24h ? rawHours : rawHours % 12 || 12;
     const mins = now.getMinutes().toString().padStart(2, '0');
@@ -589,11 +590,15 @@ export class MatrixRenderer {
     const dateX = Math.max(2, Math.floor((64 - shortDate.length * 4) / 2));
     drawText3x5(this.currentBuf, shortDate, dateX, startY + 20, palette[2], true);
 
-    // Optional SHTC3 onboard indoor temperature readout
-    if (config.showIndoorTemp && indoorTempF !== undefined) {
-      const tempText = `${Math.round(indoorTempF)}°F HOME`;
-      const tx = Math.max(2, Math.floor((64 - tempText.length * 4) / 2));
-      drawText3x5(this.currentBuf, tempText, tx, 55, [200, 210, 220], true);
+    // Live outdoor weather & location readout (e.g. "38°F BROOKLYN")
+    if (config.showIndoorTemp && outdoorTempF !== undefined) {
+      const loc = (outdoorLabel || config.weather?.label || 'BROOKLYN')
+        .trim()
+        .toUpperCase()
+        .slice(0, 10);
+      const tempText = `${Math.round(outdoorTempF)}°F ${loc}`;
+      const tx = Math.max(1, Math.floor((64 - (tempText.length * 4 - 1)) / 2));
+      drawText3x5(this.currentBuf, tempText, tx, 54, [205, 215, 228], true);
     }
   }
 
